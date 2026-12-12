@@ -10,7 +10,7 @@ import type {
 } from '../src/types/threatIntel.ts';
 
 const USER_AGENT = 'MY-TI-Workbench/1.0';
-const PROBE_TIMEOUT_MS = 6000;
+const PROBE_TIMEOUT_MS = 4500;
 const PROBE_COOLDOWN_MS = 15_000;
 const USAGE_FILE_PATH = path.join(os.tmpdir(), 'myti-api-usage-v1.json');
 const SECRET_ENV_VARS = [

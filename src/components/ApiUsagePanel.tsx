@@ -36,10 +36,10 @@ function formatCategoryLabel(category: ProviderUsageEntry['category']): string {
 function getAccessLabel(entry: ProviderUsageEntry, clientFallbackMode: boolean): string {
   if (entry.tier === 'keyed') {
     if (entry.configured) return 'API Key Active';
-    return clientFallbackMode ? 'Backend Keyed API' : 'Not Configured';
+    return clientFallbackMode ? 'Server Key Only' : 'Not Configured';
   }
   if (entry.id === 'talos') return 'Portal Lookup';
-  if (clientFallbackMode && !entry.configured) return 'Backend Only';
+  if (clientFallbackMode && !entry.configured) return 'Server Feed Only';
   return 'Public API';
 }
 
@@ -78,16 +78,21 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
   const [clientFallbackMode, setClientFallbackMode] = useState<boolean>(false);
 
   const fetchUsage = useCallback(async (probe = false, signal?: AbortSignal) => {
+    setError(null);
     if (probe) {
       setProbing(true);
     } else {
       setLoading(true);
     }
-    setError(null);
 
     const requestEndpoint = async (
       endpoint: string
-    ): Promise<{ snapshot?: ApiUsageSnapshot; apiError?: string; transient?: boolean; nonJson?: boolean }> => {
+    ): Promise<{
+      snapshot?: ApiUsageSnapshot;
+      apiError?: string;
+      transient?: boolean;
+      nonJson?: boolean;
+    }> => {
       try {
         const res = await fetch(endpoint, {
           headers: { Accept: 'application/json' },
@@ -117,45 +122,42 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
       }
     };
 
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        window.setTimeout(resolve, ms);
+      });
+
     try {
-      const first = await requestEndpoint(probe ? '/api/usage?probe=1' : '/api/usage');
-      if (first.snapshot) {
+      // Phase 1: Always confirm server snapshot fast via /api/usage (with cold-start backoff retries)
+      let baseAttempt = await requestEndpoint('/api/usage');
+      const retryDelays = [700, 1400, 2200];
+      for (const delay of retryDelays) {
+        if (baseAttempt.snapshot || !baseAttempt.transient || signal?.aborted) break;
+        await sleep(delay);
+        if (signal?.aborted) return;
+        baseAttempt = await requestEndpoint('/api/usage');
+      }
+
+      if (baseAttempt.snapshot) {
         setClientFallbackMode(false);
-        setSnapshot(first.snapshot);
+        setSnapshot(baseAttempt.snapshot);
+        setLoading(false);
+
+        // Phase 2: Run live upstream quota probe without risking fallback to client-only mode
+        if (probe && !signal?.aborted) {
+          const probeAttempt = await requestEndpoint('/api/usage?probe=1');
+          if (probeAttempt.snapshot && !signal?.aborted) {
+            setSnapshot(probeAttempt.snapshot);
+          }
+        }
         return;
       }
 
-      // If live quota probe hit a limit or transient error, try cached server snapshot
-      if (probe && (first.transient || first.apiError)) {
-        const cachedAttempt = await requestEndpoint('/api/usage');
-        if (cachedAttempt.snapshot) {
-          setClientFallbackMode(false);
-          setSnapshot(cachedAttempt.snapshot);
-          return;
-        }
+      if (baseAttempt.apiError) {
+        throw new Error(baseAttempt.apiError);
       }
 
-      // If proxy is temporarily warming up (502/503/504), pause briefly and retry once
-      if (first.transient && !signal?.aborted) {
-        await new Promise((resolve) => window.setTimeout(resolve, 1100));
-        if (signal?.aborted) return;
-        const retryAttempt = await requestEndpoint('/api/usage');
-        if (retryAttempt.snapshot) {
-          setClientFallbackMode(false);
-          setSnapshot(retryAttempt.snapshot);
-          return;
-        }
-        if (retryAttempt.apiError) {
-          throw new Error(retryAttempt.apiError);
-        }
-      }
-
-      if (first.apiError) {
-        throw new Error(first.apiError);
-      }
-
-      // Non-JSON response (e.g. static SPA fallback): seamlessly switch to browser-side telemetry
-      if (first.nonJson) {
+      if (baseAttempt.nonJson) {
         setClientFallbackMode(true);
         setSnapshot(getClientUsageSnapshot());
         return;
@@ -175,7 +177,7 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
     }
   }, []);
 
-  // Load with live quota probe on first visit so keyed credit balances appear immediately
+  // Load cached server snapshot immediately, then probe live upstream quotas
   useEffect(() => {
     const controller = new AbortController();
     void fetchUsage(true, controller.signal);
