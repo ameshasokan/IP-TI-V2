@@ -10,6 +10,10 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { ApiUsageSnapshot, ProviderUsageEntry } from '../types/threatIntel';
+import {
+  getClientUsageSnapshot,
+  resetClientUsageCounters,
+} from '../services/clientUsageTracker';
 import { formatDateTimeUtc, isSafeExternalUrl } from '../utils/formatters';
 
 interface ApiUsagePanelProps {
@@ -50,6 +54,8 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ProviderFilter>('active');
 
+  const [clientFallbackMode, setClientFallbackMode] = useState<boolean>(false);
+
   const fetchUsage = useCallback(async (probe = false, signal?: AbortSignal) => {
     if (probe) {
       setProbing(true);
@@ -57,17 +63,88 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
       setLoading(true);
     }
     setError(null);
-    try {
-      const url = probe ? '/api/usage?probe=1' : '/api/usage';
-      const res = await fetch(url, { headers: { Accept: 'application/json' }, signal });
-      const contentType = res.headers.get('content-type') ?? '';
-      if (!res.ok || !contentType.includes('application/json')) {
-        throw new Error('Unable to load API usage metrics from server.');
+
+    const requestEndpoint = async (
+      endpoint: string
+    ): Promise<{ snapshot?: ApiUsageSnapshot; apiError?: string; transient?: boolean; nonJson?: boolean }> => {
+      try {
+        const res = await fetch(endpoint, {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+          signal,
+        });
+        const contentType = res.headers.get('content-type') ?? '';
+        if (!contentType.includes('application/json')) {
+          return {
+            transient: res.status === 502 || res.status === 503 || res.status === 504,
+            nonJson: true,
+          };
+        }
+        const payload = (await res.json()) as ApiUsageSnapshot & { error?: string };
+        if (!res.ok) {
+          return {
+            apiError: payload?.error || `HTTP ${res.status}`,
+            transient: res.status === 429 || res.status >= 500,
+          };
+        }
+        return { snapshot: payload };
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
+        return { transient: true, nonJson: true };
       }
-      const data = (await res.json()) as ApiUsageSnapshot;
-      setSnapshot(data);
+    };
+
+    try {
+      const first = await requestEndpoint(probe ? '/api/usage?probe=1' : '/api/usage');
+      if (first.snapshot) {
+        setClientFallbackMode(false);
+        setSnapshot(first.snapshot);
+        return;
+      }
+
+      // If live quota probe hit a limit or transient error, try cached server snapshot
+      if (probe && (first.transient || first.apiError)) {
+        const cachedAttempt = await requestEndpoint('/api/usage');
+        if (cachedAttempt.snapshot) {
+          setClientFallbackMode(false);
+          setSnapshot(cachedAttempt.snapshot);
+          return;
+        }
+      }
+
+      // If proxy is temporarily warming up (502/503/504), pause briefly and retry once
+      if (first.transient && !signal?.aborted) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1100));
+        if (signal?.aborted) return;
+        const retryAttempt = await requestEndpoint('/api/usage');
+        if (retryAttempt.snapshot) {
+          setClientFallbackMode(false);
+          setSnapshot(retryAttempt.snapshot);
+          return;
+        }
+        if (retryAttempt.apiError) {
+          throw new Error(retryAttempt.apiError);
+        }
+      }
+
+      if (first.apiError) {
+        throw new Error(first.apiError);
+      }
+
+      // Non-JSON response (e.g. static SPA fallback): seamlessly switch to browser-side telemetry
+      if (first.nonJson) {
+        setClientFallbackMode(true);
+        setSnapshot(getClientUsageSnapshot());
+        return;
+      }
+
+      throw new Error('Unable to load API usage metrics from server.');
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      setClientFallbackMode(true);
+      setSnapshot(getClientUsageSnapshot());
       setError(err instanceof Error ? err.message : 'Failed to load API usage.');
     } finally {
       if (!signal?.aborted) {
@@ -87,6 +164,11 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
   const handleReset = async () => {
     setResetting(true);
     setError(null);
+    if (clientFallbackMode) {
+      setSnapshot(resetClientUsageCounters());
+      setResetting(false);
+      return;
+    }
     try {
       const res = await fetch('/api/usage/reset', {
         method: 'POST',
@@ -95,8 +177,14 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
           'X-Requested-With': 'MY-TI-Client',
         },
       });
-      if (!res.ok) throw new Error('Unable to reset API usage counters.');
-      const data = (await res.json()) as ApiUsageSnapshot;
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        setClientFallbackMode(true);
+        setSnapshot(resetClientUsageCounters());
+        return;
+      }
+      const data = (await res.json()) as ApiUsageSnapshot & { error?: string };
+      if (!res.ok) throw new Error(data?.error || 'Unable to reset API usage counters.');
       setSnapshot(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reset counters.');
@@ -146,8 +234,12 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
               API Usage &amp; Live Provider Quotas
             </h1>
             <p className="text-xs text-slate-500 dark:text-zinc-400">
-              Real-time request counters, cache savings, response-header rate limits, and live upstream credit balances
-              {snapshot?.probedAt ? ` · Quotas checked ${formatDateTimeUtc(snapshot.probedAt)}` : ''}
+              {clientFallbackMode
+                ? 'Browser session telemetry for direct public API lookups (server quota metrics unavailable in static host mode)'
+                : 'Real-time request counters, cache savings, response-header rate limits, and live upstream credit balances'}
+              {snapshot?.probedAt && !clientFallbackMode
+                ? ` · Quotas checked ${formatDateTimeUtc(snapshot.probedAt)}`
+                : ''}
             </p>
           </div>
 

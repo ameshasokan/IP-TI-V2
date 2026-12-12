@@ -794,21 +794,34 @@ async function probeCensysQuota(): Promise<void> {
 }
 
 let lastProbeRunAt = 0;
+let probeInFlight: Promise<void> | null = null;
 
 export async function probeLiveProviderQuotas(): Promise<void> {
   const now = Date.now();
   if (now - lastProbeRunAt < PROBE_COOLDOWN_MS && state.probedAt) {
     return;
   }
-  lastProbeRunAt = now;
-  await Promise.all([
-    probeCriminalIpQuota(),
-    probeVirusTotalQuota(),
-    probeShodanQuota(),
-    probeCensysQuota(),
-  ]);
-  state.probedAt = new Date().toISOString();
-  schedulePersist();
+  if (probeInFlight) {
+    return probeInFlight;
+  }
+
+  probeInFlight = (async () => {
+    try {
+      await Promise.allSettled([
+        probeCriminalIpQuota(),
+        probeVirusTotalQuota(),
+        probeShodanQuota(),
+        probeCensysQuota(),
+      ]);
+      lastProbeRunAt = Date.now();
+      state.probedAt = new Date().toISOString();
+      schedulePersist();
+    } finally {
+      probeInFlight = null;
+    }
+  })();
+
+  return probeInFlight;
 }
 
 export async function resetUsageCounters(): Promise<void> {

@@ -18,6 +18,10 @@ import type {
   ThreatVerdict,
   VulnerabilityEntry,
 } from '../types/threatIntel';
+import {
+  recordClientLookupEvent,
+  recordClientProviderCall,
+} from './clientUsageTracker';
 
 const FETCH_TIMEOUT_MS = 7000;
 
@@ -145,7 +149,11 @@ function classifyReservedIpClient(ip: string): {
   return { isReserved: true, range: null, reason: 'Invalid IP syntax' };
 }
 
-async function fetchJsonSafe<T>(url: string): Promise<{ ok: boolean; status: number; data: T | null }> {
+async function fetchJsonSafe<T>(
+  url: string,
+  providerId?: string
+): Promise<{ ok: boolean; status: number; data: T | null }> {
+  const startedAt = performance.now();
   try {
     const res = await fetch(url, {
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -158,15 +166,32 @@ async function fetchJsonSafe<T>(url: string): Promise<{ ok: boolean; status: num
     } catch {
       data = null;
     }
+    if (providerId) {
+      recordClientProviderCall({
+        providerId,
+        ok: res.ok || res.status === 404,
+        status: res.status,
+        latencyMs: Math.round(performance.now() - startedAt),
+      });
+    }
     return { ok: res.ok, status: res.status, data };
   } catch {
+    if (providerId) {
+      recordClientProviderCall({
+        providerId,
+        ok: false,
+        status: 0,
+        latencyMs: Math.round(performance.now() - startedAt),
+      });
+    }
     return { ok: false, status: 0, data: null };
   }
 }
 
 async function resolveHostnameDoh(hostname: string): Promise<{ ip: string; ipVersion: 4 | 6 }> {
   const aRes = await fetchJsonSafe<{ Answer?: Array<{ type: number; data: string }> }>(
-    `https://dns.google/resolve?name=${encodeURIComponent(hostname)}&type=A`
+    `https://dns.google/resolve?name=${encodeURIComponent(hostname)}&type=A`,
+    'doh_dns'
   );
   const aRecords = (aRes.data?.Answer ?? []).filter(
     (ans) => ans.type === 1 && IPV4_REGEX.test(ans.data)
@@ -177,7 +202,8 @@ async function resolveHostnameDoh(hostname: string): Promise<{ ip: string; ipVer
   }
 
   const aaaaRes = await fetchJsonSafe<{ Answer?: Array<{ type: number; data: string }> }>(
-    `https://dns.google/resolve?name=${encodeURIComponent(hostname)}&type=AAAA`
+    `https://dns.google/resolve?name=${encodeURIComponent(hostname)}&type=AAAA`,
+    'doh_dns'
   );
   const aaaaRecords = (aaaaRes.data?.Answer ?? []).filter(
     (ans) => ans.type === 28 && IPV6_REGEX.test(ans.data)
@@ -194,7 +220,8 @@ async function queryPtrDoh(ip: string, ipVersion: 4 | 6): Promise<string[]> {
   if (ipVersion !== 4) return [];
   const reversed = ip.split('.').reverse().join('.');
   const res = await fetchJsonSafe<{ Answer?: Array<{ type: number; data: string }> }>(
-    `https://dns.google/resolve?name=${encodeURIComponent(`${reversed}.in-addr.arpa`)}&type=PTR`
+    `https://dns.google/resolve?name=${encodeURIComponent(`${reversed}.in-addr.arpa`)}&type=PTR`,
+    'doh_dns'
   );
   if (!res.ok || !Array.isArray(res.data?.Answer)) return [];
   return res.data.Answer.filter((a) => a.type === 12 && typeof a.data === 'string').map((a) =>
@@ -213,7 +240,10 @@ async function queryDnsblDoh(ip: string, ipVersion: 4 | 6): Promise<DnsblCheck[]
       const res = await fetchJsonSafe<{
         Status?: number;
         Answer?: Array<{ type: number; data: string }>;
-      }>(`https://dns.google/resolve?name=${encodeURIComponent(`${reversed}.${item.zone}`)}&type=A`);
+      }>(
+        `https://dns.google/resolve?name=${encodeURIComponent(`${reversed}.${item.zone}`)}&type=A`,
+        'doh_dns'
+      );
 
       if (!res.ok || !res.data) {
         return { ...item, status: 'unavailable', responseCodes: [] };
@@ -511,17 +541,17 @@ function extractRdapDetails(rdap: Record<string, unknown> | null, ip: string) {
  * (never returns a backend datacenter / Cloud Run IP).
  */
 export async function lookupMyIpClient(): Promise<string> {
-  const ipify = await fetchJsonSafe<{ ip?: string }>('https://api.ipify.org?format=json');
+  const ipify = await fetchJsonSafe<{ ip?: string }>('https://api.ipify.org?format=json', 'ipify');
   if (ipify.ok && ipify.data?.ip && detectIpVersion(ipify.data.ip) !== 0) {
     return ipify.data.ip;
   }
 
-  const ipinfo = await fetchJsonSafe<{ ip?: string }>('https://ipinfo.io/json');
+  const ipinfo = await fetchJsonSafe<{ ip?: string }>('https://ipinfo.io/json', 'ipinfo');
   if (ipinfo.ok && ipinfo.data?.ip && detectIpVersion(ipinfo.data.ip) !== 0) {
     return ipinfo.data.ip;
   }
 
-  const ipwhois = await fetchJsonSafe<{ ip?: string }>('https://ipwho.is/');
+  const ipwhois = await fetchJsonSafe<{ ip?: string }>('https://ipwho.is/', 'ipwhois');
   if (ipwhois.ok && ipwhois.data?.ip && detectIpVersion(ipwhois.data.ip) !== 0) {
     return ipwhois.data.ip;
   }
@@ -530,6 +560,7 @@ export async function lookupMyIpClient(): Promise<string> {
 }
 
 export async function lookupIpIntelligenceClient(rawInput: string): Promise<IpIntelligenceReport> {
+  const lookupStartedAt = performance.now();
   const trimmed = rawInput.trim();
   if (!trimmed || trimmed.length > 512 || /[\u0000-\u001F\u007F\s@?#]/.test(trimmed)) {
     throw new Error('Enter a valid IPv4 address, IPv6 address, or domain hostname.');
@@ -745,7 +776,7 @@ export async function lookupIpIntelligenceClient(rawInput: string): Promise<IpIn
       postal?: string;
       timezone?: string;
       anycast?: boolean;
-    }>(`https://ipinfo.io/${encodedIp}/json`),
+    }>(`https://ipinfo.io/${encodedIp}/json`, 'ipinfo'),
     fetchJsonSafe<{
       ip?: string;
       hostname?: string;
@@ -757,8 +788,8 @@ export async function lookupIpIntelligenceClient(rawInput: string): Promise<IpIn
       lat?: number;
       lon?: number;
       timezone?: string;
-    }>(`https://api.ipapi.is/?q=${encodedIp}`),
-    fetchJsonSafe<Record<string, unknown>>(`https://ipwho.is/${encodedIp}`),
+    }>(`https://api.ipapi.is/?q=${encodedIp}`, 'ipapi_is'),
+    fetchJsonSafe<Record<string, unknown>>(`https://ipwho.is/${encodedIp}`, 'ipwhois'),
     ipVersion === 4
       ? fetchJsonSafe<{
           ports?: number[];
@@ -766,7 +797,7 @@ export async function lookupIpIntelligenceClient(rawInput: string): Promise<IpIn
           hostnames?: string[];
           tags?: string[];
           vulns?: string[];
-        }>(`https://internetdb.shodan.io/${encodedIp}`)
+        }>(`https://internetdb.shodan.io/${encodedIp}`, 'shodan_idb')
       : Promise.resolve({ ok: false, status: 404, data: null }),
     fetchJsonSafe<{
       reputation?: number;
@@ -790,14 +821,19 @@ export async function lookupIpIntelligenceClient(rawInput: string): Promise<IpIn
           indicator_count?: number;
         }>;
       };
-    }>(`https://otx.alienvault.com/api/v1/indicators/${otxSection}/${encodedIp}/general`),
+    }>(`https://otx.alienvault.com/api/v1/indicators/${otxSection}/${encodedIp}/general`, 'otx'),
     fetchJsonSafe<{ data?: { asns?: string[]; prefix?: string } }>(
-      `https://stat.ripe.net/data/network-info/data.json?resource=${encodedIp}`
+      `https://stat.ripe.net/data/network-info/data.json?resource=${encodedIp}`,
+      'ripestat'
     ),
     fetchJsonSafe<{ data?: { abuse_contacts?: string[] } }>(
-      `https://stat.ripe.net/data/abuse-contact-finder/data.json?resource=${encodedIp}`
+      `https://stat.ripe.net/data/abuse-contact-finder/data.json?resource=${encodedIp}`,
+      'ripestat'
     ),
-    fetchJsonSafe<Record<string, unknown>>(`https://rdap.arin.net/registry/ip/${encodedIp}`),
+    fetchJsonSafe<Record<string, unknown>>(
+      `https://rdap.arin.net/registry/ip/${encodedIp}`,
+      'rdap'
+    ),
     queryPtrDoh(ip, ipVersion),
     queryDnsblDoh(ip, ipVersion),
   ]);
@@ -1122,6 +1158,13 @@ export async function lookupIpIntelligenceClient(rawInput: string): Promise<IpIn
       },
     ] as ProviderEngineResult[]
   ).filter((p) => p.status === 'live');
+
+  recordClientLookupEvent({
+    ip,
+    cached: false,
+    upstreamCalls: ipVersion === 4 ? 15 : 8,
+    durationMs: Math.round(performance.now() - lookupStartedAt),
+  });
 
   return {
     ip,

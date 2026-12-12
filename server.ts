@@ -92,11 +92,14 @@ function getClientRateKey(req: Request): string {
 
 function getRequestHost(req: Request): string | null {
   const forwardedHost = req.headers['x-forwarded-host'];
-  if (typeof forwardedHost === 'string' && forwardedHost.trim()) {
-    return forwardedHost.split(',')[0].trim().toLowerCase();
-  }
-  const host = req.headers.host;
-  return typeof host === 'string' && host.trim() ? host.trim().toLowerCase() : null;
+  const raw =
+    typeof forwardedHost === 'string' && forwardedHost.trim()
+      ? forwardedHost.split(',')[0].trim().toLowerCase()
+      : typeof req.headers.host === 'string' && req.headers.host.trim()
+      ? req.headers.host.trim().toLowerCase()
+      : null;
+  if (!raw) return null;
+  return raw.replace(/:(80|443)$/, '');
 }
 
 function isAllowedOrigin(origin: string, req: Request): boolean {
@@ -226,7 +229,7 @@ async function startServer() {
   const refreshRateLimit = createRateLimiter(15, 60_000);
   const myIpRateLimit = createRateLimiter(30, 60_000);
   const usageRateLimit = createRateLimiter(60, 60_000);
-  const usageProbeRateLimit = createRateLimiter(6, 60_000);
+  const usageProbeRateLimit = createRateLimiter(24, 60_000);
   const resetRateLimit = createRateLimiter(10, 60_000);
   const apiFallbackRateLimit = createRateLimiter(120, 60_000);
 
@@ -471,7 +474,7 @@ async function startServer() {
     const clientKey = getClientRateKey(req);
     const shouldProbe = req.query.probe === '1' || req.query.probe === 'true';
 
-    const rate = shouldProbe ? usageProbeRateLimit(clientKey) : usageRateLimit(clientKey);
+    const rate = usageRateLimit(clientKey);
     applyRateHeaders(res, rate);
     if (!rate.allowed) {
       return res
@@ -481,7 +484,10 @@ async function startServer() {
 
     try {
       if (shouldProbe) {
-        await probeLiveProviderQuotas();
+        const probeRate = usageProbeRateLimit(clientKey);
+        if (probeRate.allowed) {
+          await probeLiveProviderQuotas();
+        }
       }
       const snapshot = await getApiUsageSnapshot(getActiveCacheEntryCount());
       return res.json(snapshot);
