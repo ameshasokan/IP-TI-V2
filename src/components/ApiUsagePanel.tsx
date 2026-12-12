@@ -156,7 +156,7 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
               type="button"
               onClick={() => void fetchUsage(true)}
               disabled={probing || loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 h-10 sm:h-9 px-3 text-xs font-medium rounded-lg bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`}
@@ -169,7 +169,7 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
               type="button"
               onClick={handleReset}
               disabled={resetting || loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050506] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 h-10 sm:h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050506] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
               title="Reset local call counters while keeping live provider quota snapshots"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -309,7 +309,8 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
           </div>
 
           <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Desktop / Tablet Table */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] text-xs font-medium text-slate-500 dark:text-zinc-400">
@@ -479,6 +480,116 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
                 </tbody>
               </table>
             </div>
+
+            {/* Mobile Stacked Cards */}
+            <div className="md:hidden divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs">
+              {filteredProviders.map((entry) => {
+                const pct = getQuotaUsagePercent(entry);
+                const hasNumericQuota =
+                  entry.quota.remaining !== null || entry.quota.limit !== null;
+                const barColor =
+                  pct === null
+                    ? 'bg-sky-500'
+                    : pct >= 90
+                    ? 'bg-red-500'
+                    : pct >= 70
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500';
+
+                return (
+                  <div key={entry.id} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 dark:text-zinc-100">
+                          {entry.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                          {entry.tier === 'keyed'
+                            ? entry.configured
+                              ? 'API Key Active'
+                              : 'Not Configured'
+                            : 'Public API'}
+                          {entry.quota.plan ? ` · ${entry.quota.plan}` : ''}
+                        </div>
+                      </div>
+
+                      {isSafeExternalUrl(entry.dashboardUrl) && (
+                        <a
+                          href={entry.dashboardUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-400 hover:underline shrink-0"
+                        >
+                          <span>Account</span>
+                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </a>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums text-[11px] text-slate-600 dark:text-zinc-400">
+                      <span>
+                        Calls: <strong className="text-slate-900 dark:text-zinc-100">{entry.totalCalls}</strong>
+                        {entry.totalCalls > 0
+                          ? ` (${entry.successCalls} ok / ${entry.errorCalls} err)`
+                          : ''}
+                      </span>
+                      <span>
+                        {entry.avgLatencyMs !== null ? `${entry.avgLatencyMs} ms` : 'Idle'}
+                      </span>
+                    </div>
+
+                    {hasNumericQuota ? (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 font-mono tabular-nums text-[11px]">
+                          <span className="font-medium text-slate-900 dark:text-zinc-100">
+                            {entry.quota.remaining !== null && entry.quota.limit !== null
+                              ? `${entry.quota.remaining.toLocaleString()} / ${entry.quota.limit.toLocaleString()} left`
+                              : entry.quota.remaining !== null
+                              ? `${entry.quota.remaining.toLocaleString()} remaining`
+                              : entry.quota.used !== null && entry.quota.limit !== null
+                              ? `${entry.quota.used.toLocaleString()} / ${entry.quota.limit.toLocaleString()} used`
+                              : `${entry.quota.limit?.toLocaleString()} limit`}
+                          </span>
+                          <span className="text-slate-500 dark:text-zinc-400">
+                            {entry.quota.period ?? 'Quota'}
+                            {entry.quota.resetsAt
+                              ? ` · resets ${formatRelativeReset(entry.quota.resetsAt)}`
+                              : ''}
+                          </span>
+                        </div>
+                        {pct !== null && (
+                          <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-zinc-900 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      entry.quota.note && (
+                        <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-snug">
+                          {entry.quota.note}
+                        </p>
+                      )
+                    )}
+
+                    {entry.lastError && (
+                      <p
+                        className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                          /429|rate.?limit|quota|membership|oss/i.test(entry.lastError)
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-red-700 dark:text-red-400'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>{entry.lastError}</span>
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -501,55 +612,88 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
                 No lookups recorded since counter reset. Search any IP address to see live request telemetry here.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] text-xs font-medium text-slate-500 dark:text-zinc-400">
-                      <th className="py-2 pl-4 pr-3">Target IP</th>
-                      <th className="py-2 px-3">Resolution</th>
-                      <th className="py-2 px-3 text-right">Upstream API Calls</th>
-                      <th className="py-2 px-3 text-right">Response Time</th>
-                      <th className="py-2 pl-3 pr-4 text-right">Timestamp (UTC)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs">
-                    {snapshot.recentLookups.map((item, idx) => (
-                      <tr
-                        key={`${item.ip}-${item.timestamp}-${idx}`}
-                        className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/70 transition-colors"
-                      >
-                        <td className="py-2 pl-4 pr-3 font-mono font-medium">
-                          <button
-                            type="button"
-                            onClick={() => onInspectIp(item.ip)}
-                            className="text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
-                          >
-                            {item.ip}
-                          </button>
-                        </td>
-                        <td className="py-2 px-3 whitespace-nowrap">
-                          {item.cached ? (
-                            <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                              Cache Hit (0 credits used)
-                            </span>
-                          ) : (
-                            <span className="text-slate-700 dark:text-zinc-300">Live Lookup</span>
-                          )}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-zinc-100">
-                          {item.upstreamCalls}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-zinc-400">
-                          {item.durationMs.toLocaleString()} ms
-                        </td>
-                        <td className="py-2 pl-3 pr-4 text-right font-mono tabular-nums text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                          {formatDateTimeUtc(item.timestamp)}
-                        </td>
+              <>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] text-xs font-medium text-slate-500 dark:text-zinc-400">
+                        <th className="py-2 pl-4 pr-3">Target IP</th>
+                        <th className="py-2 px-3">Resolution</th>
+                        <th className="py-2 px-3 text-right">Upstream API Calls</th>
+                        <th className="py-2 px-3 text-right">Response Time</th>
+                        <th className="py-2 pl-3 pr-4 text-right">Timestamp (UTC)</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs">
+                      {snapshot.recentLookups.map((item, idx) => (
+                        <tr
+                          key={`${item.ip}-${item.timestamp}-${idx}`}
+                          className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/70 transition-colors"
+                        >
+                          <td className="py-2 pl-4 pr-3 font-mono font-medium">
+                            <button
+                              type="button"
+                              onClick={() => onInspectIp(item.ip)}
+                              className="text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
+                            >
+                              {item.ip}
+                            </button>
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            {item.cached ? (
+                              <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                                Cache Hit (0 credits used)
+                              </span>
+                            ) : (
+                              <span className="text-slate-700 dark:text-zinc-300">Live Lookup</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-zinc-100">
+                            {item.upstreamCalls}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-zinc-400">
+                            {item.durationMs.toLocaleString()} ms
+                          </td>
+                          <td className="py-2 pl-3 pr-4 text-right font-mono tabular-nums text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                            {formatDateTimeUtc(item.timestamp)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="md:hidden divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs">
+                  {snapshot.recentLookups.map((item, idx) => (
+                    <div key={`${item.ip}-${item.timestamp}-${idx}`} className="p-3.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onInspectIp(item.ip)}
+                          className="font-mono font-semibold text-sky-700 dark:text-sky-400 hover:underline cursor-pointer break-all text-left"
+                        >
+                          {item.ip}
+                        </button>
+                        <span
+                          className={`text-[11px] font-medium shrink-0 ${
+                            item.cached
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-slate-700 dark:text-zinc-300'
+                          }`}
+                        >
+                          {item.cached ? 'Cache Hit' : 'Live'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-zinc-400">
+                        <span>
+                          {item.upstreamCalls} calls · {item.durationMs.toLocaleString()} ms
+                        </span>
+                        <span>{formatDateTimeUtc(item.timestamp)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         </div>

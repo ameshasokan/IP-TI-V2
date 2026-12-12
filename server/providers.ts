@@ -135,8 +135,22 @@ async function fetchJsonAuth<T>(
       obj.status !== 200
     ) {
       effectiveOk = false;
-      errorMessage =
+      const msg =
         typeof obj.message === 'string' ? obj.message : `Criminal IP status ${obj.status}`;
+      errorMessage = msg;
+      if (
+        obj.status === 403 ||
+        obj.status === 429 ||
+        obj.status === 402 ||
+        /limit|exceeded|quota|credit/i.test(msg)
+      ) {
+        quotaOverride = {
+          remaining: 0,
+          source: 'live_api',
+          note: 'Query limit exceeded; paused briefly',
+        };
+        setProviderCooldown(providerId, 10 * 60_000, msg || 'Query limit exceeded', obj.status);
+      }
     } else if (!res.ok) {
       if (typeof obj?.message === 'string') {
         errorMessage = obj.message;
@@ -164,7 +178,7 @@ async function fetchJsonAuth<T>(
       quotaOverride,
     });
 
-    return { ok: res.ok, status: res.status, data: parsed };
+    return { ok: effectiveOk, status: res.status, data: parsed };
   } catch {
     recordProviderCall({
       providerId,
@@ -595,7 +609,10 @@ export async function queryAdditionalProviders(
       status: 'unavailable',
       verdict: 'unobserved',
       score: null,
-      summary: criminalRes?.cooldownReason || 'Criminal IP API returned an error or rate limit.',
+      summary:
+        criminalRes?.cooldownReason ||
+        criminalRes?.data?.message ||
+        'Criminal IP API returned an error or rate limit.',
       highlights: [],
     };
   }
@@ -664,7 +681,10 @@ export async function queryAdditionalProviders(
       status: 'unavailable',
       verdict: 'unobserved',
       score: null,
-      summary: 'IPQualityScore API returned an error or quota limit.',
+      summary:
+        ipqsRes?.cooldownReason ||
+        ipqsRes?.data?.message ||
+        'IPQualityScore API returned an error or quota limit.',
       highlights: [],
     };
   }
@@ -683,7 +703,7 @@ export async function queryAdditionalProviders(
   };
   let pulsedive: ProviderEngineResult;
 
-  if (pulsediveRes.ok && pulsediveRes.data && !pulsediveRes.data.error) {
+  if (pulsediveRes.ok && pulsediveRes.status !== 404 && pulsediveRes.data && !pulsediveRes.data.error) {
     const pd = pulsediveRes.data;
     pulsediveRisk = pd.risk ?? pd.risk_recommended ?? 'none';
     const threats = Array.isArray(pd.threats)

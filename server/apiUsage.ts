@@ -593,6 +593,7 @@ async function probeCriminalIpQuota(): Promise<void> {
       const plan =
         (typeof d.plan_name === 'string' && d.plan_name) ||
         (typeof d.plan === 'string' && d.plan) ||
+        (typeof d.account_type === 'string' && d.account_type) ||
         (typeof d.membership === 'string' && d.membership) ||
         null;
 
@@ -608,19 +609,21 @@ async function probeCriminalIpQuota(): Promise<void> {
 
       const entry = state.providers.criminalip ?? createEmptyProviderState();
       state.providers.criminalip = entry;
+      const preserveExhausted = remaining === null && entry.quota.remaining === 0;
       entry.quota = {
-        used,
-        remaining,
-        limit,
+        used: preserveExhausted ? entry.quota.used : used,
+        remaining: preserveExhausted ? entry.quota.remaining : remaining,
+        limit: preserveExhausted ? entry.quota.limit : limit,
         period: 'Credits',
         resetsAt: null,
         plan,
-        note:
-          subNotes.length > 0
-            ? subNotes.join(' · ')
-            : remaining !== null
-            ? `${remaining.toLocaleString()} credits remaining`
-            : 'Connected via /v1/user/me',
+        note: preserveExhausted
+          ? entry.quota.note
+          : subNotes.length > 0
+          ? subNotes.join(' · ')
+          : remaining !== null
+          ? `${remaining.toLocaleString()} credits remaining`
+          : 'Connected via /v1/user/me',
         source: 'live_api',
         updatedAt: new Date().toISOString(),
       };

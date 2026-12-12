@@ -19,8 +19,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -30,7 +30,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
@@ -41,10 +41,10 @@ export default defineConfig(() => {
       fs: {
         strict: true,
         allow: [
-          path.resolve(__dirname, 'index.html'),
-          path.resolve(__dirname, 'src'),
-          path.resolve(__dirname, 'public'),
-          path.resolve(__dirname, 'node_modules'),
+          path.resolve(import.meta.dirname, 'index.html'),
+          path.resolve(import.meta.dirname, 'src'),
+          path.resolve(import.meta.dirname, 'public'),
+          path.resolve(import.meta.dirname, 'node_modules'),
         ],
         deny: [
           '.env',

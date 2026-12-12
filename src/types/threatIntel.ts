@@ -350,3 +350,17 @@ export interface ApiUsageSnapshot {
   recentLookups: LookupUsageEvent[];
 }
 
+export interface BatchLookupItemResult {
+  input: string;
+  ok: boolean;
+  report?: IpIntelligenceReport;
+  error?: string;
+}
+
+export interface BatchLookupResponse {
+  total: number;
+  succeeded: number;
+  failed: number;
+  durationMs: number;
+  results: BatchLookupItemResult[];
+}

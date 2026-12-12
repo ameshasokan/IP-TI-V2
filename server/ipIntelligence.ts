@@ -1,6 +1,8 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import type {
+  BatchLookupItemResult,
+  BatchLookupResponse,
   CommunityFeedHit,
   DnsblCheck,
   DomainWhoisInfo,
@@ -1056,23 +1058,6 @@ function parseLocCoords(loc: string | undefined): { lat: number | null; lon: num
   const lon = Number.parseFloat(lonStr);
   if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon };
   return { lat: null, lon: null };
-}
-
-function pulsediveRiskToNumeric(risk: string | null): number | null {
-  switch ((risk ?? '').toLowerCase()) {
-    case 'critical':
-      return 95;
-    case 'high':
-      return 80;
-    case 'medium':
-      return 55;
-    case 'low':
-      return 25;
-    case 'none':
-      return 0;
-    default:
-      return null;
-  }
 }
 
 function buildVerdict(params: {
@@ -2321,3 +2306,61 @@ export async function lookupIpIntelligence(
 
   return report;
 }
+
+export async function lookupIpIntelligenceBatch(
+  rawTargets: string[],
+  bypassCache = false,
+  concurrency = 4
+): Promise<BatchLookupResponse> {
+  const startedAt = Date.now();
+  const seen = new Set<string>();
+  const targets: string[] = [];
+
+  for (const raw of rawTargets) {
+    const cleaned = raw.trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    targets.push(cleaned);
+  }
+
+  const results: BatchLookupItemResult[] = new Array(targets.length);
+  const workerCount = Math.max(1, Math.min(concurrency, targets.length || 1));
+  let cursor = 0;
+
+  const runWorker = async () => {
+    while (true) {
+      const idx = cursor;
+      cursor += 1;
+      if (idx >= targets.length) break;
+      const target = targets[idx];
+      try {
+        const report = await lookupIpIntelligence(target, bypassCache);
+        results[idx] = { input: target, ok: true, report };
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to complete IP intelligence lookup.';
+        results[idx] = { input: target, ok: false, error: message };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+  let succeeded = 0;
+  let failed = 0;
+  for (const item of results) {
+    if (item.ok) succeeded += 1;
+    else failed += 1;
+  }
+
+  return {
+    total: results.length,
+    succeeded,
+    failed,
+    durationMs: Date.now() - startedAt,
+    results,
+  };
+}
+

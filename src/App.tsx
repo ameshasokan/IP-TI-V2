@@ -20,7 +20,7 @@ import {
   Download,
   FileSpreadsheet,
   Info,
-  LayoutGrid,
+  Layers,
   LocateFixed,
   Menu,
   Moon,
@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  BatchLookupItemResult,
   IpIntelligenceReport,
   LookupHistoryItem,
   ThreatVerdictLevel,
@@ -55,6 +56,7 @@ import { RawJsonPanel } from './components/RawJsonPanel';
 import { InvestigationSkeleton } from './components/InvestigationSkeleton';
 import { ApiUsagePanel } from './components/ApiUsagePanel';
 import { CorrelatedPanel } from './components/CorrelatedPanel';
+import { BatchLookupPanel } from './components/BatchLookupPanel';
 import { CountryFlag } from './components/CountryFlag';
 import { CompanyIcon } from './components/CompanyIcon';
 import {
@@ -64,6 +66,7 @@ import {
 
 type ActiveView =
   | 'overview'
+  | 'batch'
   | 'privacy'
   | 'geolocation'
   | 'ports'
@@ -96,8 +99,9 @@ const QUICK_TARGETS: Array<{ ip: string; label: string; context: string }> = [
 
 const NAV_ITEMS: Array<{ id: ActiveView; label: string }> = [
   { id: 'overview', label: 'Overview' },
-  { id: 'privacy', label: 'Privacy & Risk' },
-  { id: 'threats', label: 'Threat Reports' },
+  { id: 'batch', label: 'Batch' },
+  { id: 'privacy', label: 'Privacy' },
+  { id: 'threats', label: 'Threats' },
   { id: 'ports', label: 'Ports & CVEs' },
   { id: 'geolocation', label: 'Geo & Network' },
   { id: 'correlated', label: 'Correlated' },
@@ -211,6 +215,10 @@ export default function App() {
   const [sampleTargetsOpen, setSampleTargetsOpen] = useState<boolean>(false);
   const [copiedIp, setCopiedIp] = useState<boolean>(false);
   const [copiedBrief, setCopiedBrief] = useState<boolean>(false);
+  const [batchInput, setBatchInput] = useState<string>('');
+  const [batchResults, setBatchResults] = useState<BatchLookupItemResult[]>([]);
+  const [batchDurationMs, setBatchDurationMs] = useState<number | null>(null);
+  const [batchRefreshMode, setBatchRefreshMode] = useState<boolean>(false);
 
   const sampleTargetsRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -396,7 +404,9 @@ export default function App() {
       setInputValue(cleaned);
       setMobileMenuOpen(false);
       setSampleTargetsOpen(false);
-      setActiveView((prev) => (prev === 'usage' ? 'overview' : prev));
+      setActiveView((prev) =>
+        prev === 'usage' || prev === 'batch' ? 'overview' : prev
+      );
 
       try {
         const params = new URLSearchParams({ target: cleaned });
@@ -669,7 +679,10 @@ export default function App() {
         ) : (
           <ul className="space-y-1">
             {history.map((item) => {
-              const isActive = report?.ip === item.ip && activeView !== 'usage';
+              const isActive =
+                report?.ip === item.ip &&
+                activeView !== 'usage' &&
+                activeView !== 'batch';
               const vis = getVerdictVisual(item.verdictLevel);
               return (
                 <li key={item.ip}>
@@ -761,12 +774,12 @@ export default function App() {
           {/* Zone 2: Clean single-line section navigation */}
           <nav
             aria-label="Intelligence report sections"
-            className="hidden md:flex items-center h-full gap-3.5 lg:gap-5 xl:gap-6 text-xs lg:text-[13px] font-medium"
+            className="hidden md:flex items-center h-full gap-3 lg:gap-4.5 xl:gap-6 text-xs lg:text-[13px] font-medium overflow-x-auto"
           >
             {NAV_ITEMS.map((item) => {
               const active =
-                item.id === 'usage'
-                  ? activeView === 'usage'
+                item.id === 'usage' || item.id === 'batch'
+                  ? activeView === item.id
                   : activeView === item.id && displayMode === 'structured';
               return (
                 <button
@@ -775,7 +788,7 @@ export default function App() {
                   onClick={() => {
                     setActiveView(item.id);
                     setSampleTargetsOpen(false);
-                    if (item.id !== 'usage') {
+                    if (item.id !== 'usage' && item.id !== 'batch') {
                       setDisplayMode('structured');
                     }
                   }}
@@ -873,7 +886,7 @@ export default function App() {
                     type="button"
                     onClick={() => setMobileMenuOpen(true)}
                     aria-label="Open history sidebar"
-                    className="lg:hidden inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-900 transition-colors shrink-0 cursor-pointer"
+                    className="lg:hidden inline-flex items-center justify-center h-10 w-10 sm:h-9 sm:w-9 rounded-lg border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-900 transition-colors shrink-0 cursor-pointer"
                   >
                     <Menu className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -906,11 +919,11 @@ export default function App() {
                       type="text"
                       value={inputValue}
                       onChange={(e) => setInputValue(e.target.value)}
-                      placeholder="Enter IPv4, IPv6, or domain (e.g. 185.220.101.1, 193.32.126.66, 45.33.32.156)"
+                      placeholder="Enter IPv4, IPv6, or domain (e.g. 185.220.101.1, 45.33.32.156)"
                       aria-label="IP address or hostname"
                       spellCheck={false}
                       autoComplete="off"
-                      className="w-full h-9 pl-9 pr-9 text-xs sm:text-sm font-mono rounded-lg border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-900 dark:text-zinc-100 placeholder:font-sans placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/35 focus:border-sky-600 dark:focus:border-sky-500 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none"
+                      className="w-full h-10 sm:h-9 pl-9 pr-9 text-xs sm:text-sm font-mono rounded-lg border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-900 dark:text-zinc-100 placeholder:font-sans placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/35 focus:border-sky-600 dark:focus:border-sky-500 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-none"
                     />
                     {inputValue ? (
                       <button
@@ -920,7 +933,7 @@ export default function App() {
                           searchInputRef.current?.focus();
                         }}
                         aria-label="Clear target input"
-                        className="inline-flex items-center justify-center w-6 h-6 rounded-md text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center w-7 h-7 sm:w-6 sm:h-6 rounded-md text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
@@ -939,7 +952,7 @@ export default function App() {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="inline-flex items-center justify-center h-9 px-4 text-xs sm:text-[13px] font-medium rounded-lg bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center h-10 sm:h-9 px-3.5 sm:px-4 text-xs sm:text-[13px] font-medium rounded-lg bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex-1 sm:flex-initial"
                   >
                     {loading ? 'Inspecting...' : 'Search IP'}
                   </button>
@@ -948,11 +961,29 @@ export default function App() {
                     type="button"
                     onClick={handleCheckMyIp}
                     disabled={loading || detectingMyIp}
-                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 text-xs sm:text-[13px] font-medium rounded-lg border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 h-10 sm:h-9 px-3 text-xs sm:text-[13px] font-medium rounded-lg border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     title="Inspect your real public IP address"
                   >
                     <LocateFixed className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{detectingMyIp ? 'Detecting...' : 'My IP'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveView('batch');
+                      setSampleTargetsOpen(false);
+                    }}
+                    aria-pressed={activeView === 'batch'}
+                    className={`inline-flex items-center justify-center gap-1.5 h-10 sm:h-9 px-3 text-xs sm:text-[13px] font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      activeView === 'batch'
+                        ? 'border-sky-300 dark:border-sky-500/40 bg-sky-50/80 dark:bg-sky-500/[0.12] text-sky-900 dark:text-sky-300'
+                        : 'border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900'
+                    }`}
+                    title="Open Batch IP Threat Analysis"
+                  >
+                    <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Batch</span>
                   </button>
 
                   {/* Sample Targets Preset Menu */}
@@ -962,7 +993,7 @@ export default function App() {
                       aria-expanded={sampleTargetsOpen}
                       aria-haspopup="menu"
                       onClick={() => setSampleTargetsOpen((prev) => !prev)}
-                      className={`inline-flex items-center justify-center gap-1.5 h-9 px-3 text-xs sm:text-[13px] font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`inline-flex items-center justify-center gap-1.5 h-10 sm:h-9 px-3 text-xs sm:text-[13px] font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         sampleTargetsOpen
                           ? 'border-sky-300 dark:border-sky-500/40 bg-sky-50/70 dark:bg-sky-500/[0.08] text-sky-900 dark:text-zinc-100'
                           : 'border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900'
@@ -981,7 +1012,7 @@ export default function App() {
                       <div
                         role="menu"
                         aria-label="Sample target IP addresses"
-                        className="animate-dropdown-enter absolute left-0 sm:left-auto sm:right-0 top-[calc(100%+6px)] w-72 sm:w-80 rounded-xl border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] shadow-xl dark:shadow-[0_20px_50px_rgba(0,0,0,0.85)] overflow-hidden z-50"
+                        className="animate-dropdown-enter absolute right-0 top-[calc(100%+6px)] w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] shadow-xl dark:shadow-[0_20px_50px_rgba(0,0,0,0.85)] overflow-hidden z-50"
                       >
                         <div className="px-3.5 py-2.5 border-b border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/80 dark:bg-[#050506]">
                           <p className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
@@ -1026,41 +1057,29 @@ export default function App() {
                     )}
                   </div>
 
-                  {report && !loading && (
-                    <div
-                      className="inline-flex items-center h-9 p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200/90 dark:border-zinc-800 shrink-0"
-                      role="tablist"
-                      aria-label="Report format"
+                  {report && !loading && activeView !== 'usage' && activeView !== 'batch' && (
+                    <button
+                      type="button"
+                      aria-pressed={displayMode === 'json'}
+                      onClick={() =>
+                        setDisplayMode((prev) =>
+                          prev === 'json' ? 'structured' : 'json'
+                        )
+                      }
+                      title={
+                        displayMode === 'json'
+                          ? 'Return to structured view'
+                          : 'Inspect raw JSON payload'
+                      }
+                      className={`inline-flex items-center justify-center gap-1.5 h-10 sm:h-9 px-3 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        displayMode === 'json'
+                          ? 'border-sky-300 dark:border-sky-500/40 bg-sky-50/80 dark:bg-sky-500/[0.12] text-sky-900 dark:text-sky-300'
+                          : 'border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900'
+                      }`}
                     >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={displayMode === 'structured'}
-                        onClick={() => setDisplayMode('structured')}
-                        className={`inline-flex items-center gap-1.5 h-full px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                          displayMode === 'structured'
-                            ? 'bg-white dark:bg-[#18181B] text-slate-900 dark:text-zinc-100 shadow-xs'
-                            : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
-                        }`}
-                      >
-                        <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Summary</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={displayMode === 'json'}
-                        onClick={() => setDisplayMode('json')}
-                        className={`inline-flex items-center gap-1.5 h-full px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                          displayMode === 'json'
-                            ? 'bg-white dark:bg-[#18181B] text-slate-900 dark:text-zinc-100 shadow-xs'
-                            : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
-                        }`}
-                      >
-                        <Braces className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>JSON</span>
-                      </button>
-                    </div>
+                      <Braces className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>JSON</span>
+                    </button>
                   )}
 
                   {/* Fixed-size Animated Theme Switch (zero geometry shift) */}
@@ -1069,7 +1088,7 @@ export default function App() {
                     onClick={handleToggleTheme}
                     aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
                     title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-                    className="relative inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 transition-colors shrink-0 cursor-pointer overflow-hidden"
+                    className="relative inline-flex items-center justify-center h-10 w-10 sm:h-9 sm:w-9 rounded-lg border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 transition-colors shrink-0 cursor-pointer overflow-hidden"
                   >
                     <Sun
                       aria-hidden="true"
@@ -1092,12 +1111,12 @@ export default function App() {
               </form>
 
               {/* Mobile Nav + Secondary Report Actions */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex md:hidden items-center gap-1.5 overflow-x-auto pb-0.5">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 text-xs">
+                <div className="flex md:hidden items-center gap-1.5 overflow-x-auto pb-1">
                   {NAV_ITEMS.map((item) => {
                     const active =
-                      item.id === 'usage'
-                        ? activeView === 'usage'
+                      item.id === 'usage' || item.id === 'batch'
+                        ? activeView === item.id
                         : activeView === item.id && displayMode === 'structured';
                     return (
                       <button
@@ -1106,11 +1125,11 @@ export default function App() {
                         onClick={() => {
                           setActiveView(item.id);
                           setSampleTargetsOpen(false);
-                          if (item.id !== 'usage') {
+                          if (item.id !== 'usage' && item.id !== 'batch') {
                             setDisplayMode('structured');
                           }
                         }}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                           active
                             ? 'bg-slate-900 dark:bg-sky-600 text-white'
                             : 'bg-white dark:bg-[#0A0A0C] text-slate-600 dark:text-zinc-300 border border-slate-200/90 dark:border-zinc-800'
@@ -1122,12 +1141,12 @@ export default function App() {
                   })}
                 </div>
 
-                {report && !loading && activeView !== 'usage' && (
-                  <div className="flex flex-wrap items-center gap-3 ml-auto text-xs">
+                {report && !loading && activeView !== 'usage' && activeView !== 'batch' && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:ml-auto text-xs">
                     <button
                       type="button"
                       onClick={() => void runLookup(report.ip, true)}
-                      className="inline-flex items-center gap-1.5 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[32px] sm:min-h-0 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Refresh Live</span>
@@ -1138,7 +1157,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleCopyBrief}
-                      className="inline-flex items-center gap-1.5 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[32px] sm:min-h-0 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap cursor-pointer"
                     >
                       {copiedBrief ? (
                         <ClipboardCheck
@@ -1156,7 +1175,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleExportCsv}
-                      className="inline-flex items-center gap-1.5 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[32px] sm:min-h-0 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Export CSV</span>
@@ -1166,8 +1185,31 @@ export default function App() {
               </div>
             </div>
 
-          {/* Dedicated API Usage & Quotas View */}
-          {activeView === 'usage' ? (
+          {/* Dedicated Batch Lookup or API Usage View */}
+          {activeView === 'batch' ? (
+            <div key="view-batch" className="animate-view-enter">
+              <BatchLookupPanel
+                rawInput={batchInput}
+                onRawInputChange={setBatchInput}
+                results={batchResults}
+                onResultsChange={setBatchResults}
+                durationMs={batchDurationMs}
+                onDurationMsChange={setBatchDurationMs}
+                refreshMode={batchRefreshMode}
+                onRefreshModeChange={setBatchRefreshMode}
+                onRecordHistory={recordHistory}
+                onInspectReport={(selectedReport) => {
+                  setReport(selectedReport);
+                  recordHistory(selectedReport);
+                  setInputValue(selectedReport.ip);
+                  setError(null);
+                  setLoading(false);
+                  setDisplayMode('structured');
+                  setActiveView('overview');
+                }}
+              />
+            </div>
+          ) : activeView === 'usage' ? (
             <div key="view-usage" className="animate-view-enter">
               <ApiUsagePanel
                 onInspectIp={(ip) => {

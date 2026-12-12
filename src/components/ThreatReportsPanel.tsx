@@ -439,7 +439,7 @@ export function ThreatReportsPanel({
                   </div>
                 )}
 
-                <div className="relative">
+                <div className="relative flex-1 sm:flex-initial min-w-[160px]">
                   <Search
                     className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     aria-hidden="true"
@@ -450,7 +450,7 @@ export function ThreatReportsPanel({
                     onChange={(e) => setPulseQuery(e.target.value)}
                     placeholder="Search reports, malware..."
                     aria-label="Search threat pulses"
-                    className="pl-8 pr-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#050506] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/40 w-48"
+                    className="pl-8 pr-3 h-9 sm:h-8 text-xs rounded-md border border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#050506] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/40 w-full sm:w-48"
                   />
                 </div>
               </div>

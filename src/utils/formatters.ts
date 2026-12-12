@@ -1,4 +1,7 @@
-import type { IpIntelligenceReport } from '../types/threatIntel';
+import type {
+  BatchLookupItemResult,
+  IpIntelligenceReport,
+} from '../types/threatIntel';
 
 export function formatCoordinates(lat: number | null, lon: number | null): string {
   if (lat === null || lon === null) return 'Unavailable';
@@ -220,4 +223,128 @@ export function buildReportCsv(report: IpIntelligenceReport): string {
   }
 
   return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+}
+
+export function buildBatchCsv(items: BatchLookupItemResult[]): string {
+  const rows: Array<Array<string | number | null>> = [
+    [
+      'Input',
+      'Status',
+      'Resolved IP',
+      'Verdict',
+      'Level',
+      'Risk Score',
+      'Privacy Flags',
+      'VPN Operator',
+      'Country',
+      'City',
+      'ASN',
+      'Organization',
+      'Open Ports',
+      'CVEs',
+      'DNSBL Listed',
+      'OTX Pulses',
+      'Error',
+    ],
+  ];
+
+  for (const item of items) {
+    if (!item.ok || !item.report) {
+      rows.push([
+        item.input,
+        'Error',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        0,
+        0,
+        0,
+        0,
+        item.error ?? 'Lookup failed',
+      ]);
+      continue;
+    }
+
+    const r = item.report;
+    const flags: string[] = [];
+    if (r.privacy.isTor) flags.push('Tor');
+    if (r.privacy.isVpn) flags.push('VPN');
+    if (r.privacy.isProxy) flags.push('Proxy');
+    if (r.privacy.isRelay) flags.push('Relay');
+    if (r.privacy.isHosting) flags.push('Hosting');
+    if (r.privacy.isMobile) flags.push('Mobile');
+
+    rows.push([
+      item.input,
+      'OK',
+      r.ip,
+      r.verdict.label,
+      r.verdict.level,
+      r.reputation.riskScore ?? 'N/A',
+      flags.length > 0 ? flags.join(' | ') : 'Direct',
+      r.privacy.vpnOperator?.name ?? '',
+      r.geolocation.country ?? r.geolocation.countryCode ?? '',
+      r.geolocation.city ?? '',
+      r.network.asn ?? '',
+      r.network.org ?? r.network.isp ?? '',
+      r.openPorts.length,
+      r.vulnerabilities.length,
+      r.threatReports.dnsbl.listedCount,
+      r.threatReports.otx.pulseCount,
+      '',
+    ]);
+  }
+
+  return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+}
+
+export function buildBatchMarkdown(items: BatchLookupItemResult[]): string {
+  const succeeded = items.filter((item) => item.ok && item.report);
+  const failed = items.filter((item) => !item.ok || !item.report);
+
+  const lines: string[] = [
+    `# Batch IP Threat Intelligence Summary (${items.length} targets)`,
+    `- **Analyzed**: ${succeeded.length} succeeded · ${failed.length} failed`,
+    `- **Generated At**: ${formatDateTimeUtc(new Date().toISOString())}`,
+    '',
+    '| Target | IP | Verdict | Risk | Privacy | Location | ASN / Org | Ports / CVEs / OTX |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+  ];
+
+  for (const item of items) {
+    if (!item.ok || !item.report) {
+      const safeErr = (item.error ?? 'Failed').replace(/\|/g, '/');
+      lines.push(`| ${item.input} | — | Error | — | — | — | ${safeErr} | — |`);
+      continue;
+    }
+
+    const r = item.report;
+    const flags: string[] = [];
+    if (r.privacy.isTor) flags.push('Tor');
+    if (r.privacy.isVpn) flags.push('VPN');
+    if (r.privacy.isProxy) flags.push('Proxy');
+    if (r.privacy.isHosting) flags.push('Hosting');
+    const privacyText = flags.length > 0 ? flags.join(', ') : 'Direct';
+    const location =
+      [r.geolocation.city, r.geolocation.countryCode].filter(Boolean).join(', ') || '—';
+    const network = [r.network.asn, r.network.org ?? r.network.isp]
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\|/g, '/') || '—';
+    const risk =
+      r.reputation.riskScore !== null ? `${r.reputation.riskScore}/100` : 'N/A';
+
+    lines.push(
+      `| ${item.input} | ${r.ip} | ${r.verdict.label} | ${risk} | ${privacyText} | ${location} | ${network} | ${r.openPorts.length}p / ${r.vulnerabilities.length}c / ${r.threatReports.otx.pulseCount}o |`
+    );
+  }
+
+  return lines.join('\n');
 }

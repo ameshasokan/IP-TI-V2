@@ -118,7 +118,6 @@ function mapProviderVerdictToSignal(
 export function correlateTelemetry(report: IpIntelligenceReport): CorrelationAnalysis {
   const {
     ip,
-    ipVersion,
     resolvedFromHostname,
     isPrivateOrReserved,
     reservedRange,
@@ -199,9 +198,7 @@ export function correlateTelemetry(report: IpIntelligenceReport): CorrelationAna
   const gn = byId.get('greynoise');
   const crip = byId.get('criminalip');
   const shodan = byId.get('shodan');
-  const otxP = byId.get('otx');
   const ipqs = byId.get('ipqs');
-  const pulsediveP = byId.get('pulsedive');
   const censys = byId.get('censys');
 
   const workingDnsbl = threatReports.dnsbl.checks.filter((c) => c.status !== 'unavailable');
@@ -493,7 +490,6 @@ export function correlateTelemetry(report: IpIntelligenceReport): CorrelationAna
   const torDnsblHit = listedDnsbl.some((d) => d.zone === 'tor.dan.me.uk');
   const vpnPorts = openPorts.filter((p) => [500, 1194, 51820].includes(p.port));
   const torPorts = openPorts.filter((p) => [9001, 9030, 9050].includes(p.port));
-  const lowerOrgAndPtr = `${network.org ?? ''} ${network.isp ?? ''} ${network.hostnames.join(' ')}`.toLowerCase();
 
   if (privacy.isTor || torDnsblHit || torPorts.length > 0) {
     const torSources = [

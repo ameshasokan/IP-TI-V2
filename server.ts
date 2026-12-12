@@ -7,6 +7,7 @@ import {
   classifyReservedIp,
   getActiveCacheEntryCount,
   lookupIpIntelligence,
+  lookupIpIntelligenceBatch,
 } from './server/ipIntelligence.ts';
 import {
   getApiUsageSnapshot,
@@ -200,10 +201,13 @@ function isBlockedDevOrSensitivePath(rawPath: string): boolean {
   if (BLOCKED_EXACT_PATHS.has(normalized)) return true;
   if (BLOCKED_PATH_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return true;
 
-  // Block dotfiles/dotdirs anywhere (except standard /.well-known/)
+  // Block dotfiles/dotdirs anywhere (except standard /.well-known/ and Vite's dev cache under /node_modules/.vite/)
   const segments = normalized.split('/').filter(Boolean);
-  for (const seg of segments) {
-    if (seg.startsWith('.') && seg !== '.well-known') {
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    const isAllowedViteCacheDir =
+      !IS_PRODUCTION && i === 1 && segments[0] === 'node_modules' && seg === '.vite';
+    if (seg.startsWith('.') && seg !== '.well-known' && !isAllowedViteCacheDir) {
       return true;
     }
   }
@@ -218,6 +222,7 @@ function isBlockedDevOrSensitivePath(rawPath: string): boolean {
 async function startServer() {
   const app = express();
   const lookupRateLimit = createRateLimiter(60, 60_000);
+  const batchRateLimit = createRateLimiter(20, 60_000);
   const refreshRateLimit = createRateLimiter(15, 60_000);
   const myIpRateLimit = createRateLimiter(30, 60_000);
   const usageRateLimit = createRateLimiter(60, 60_000);
@@ -232,17 +237,18 @@ async function startServer() {
   // Comprehensive HTTP security headers + CSP (compatible with AI Studio preview iframe)
   app.use((req, res, next) => {
     const scriptSrc = IS_PRODUCTION ? "'self'" : "'self' 'unsafe-inline'";
+    const devWsSrc = IS_PRODUCTION ? '' : ' ws: wss:';
     const csp = [
       "default-src 'self'",
       `script-src ${scriptSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       "img-src 'self' data: blob:",
-      "connect-src 'self' https://api.ipify.org https://ipinfo.io https://ipwho.is",
+      `connect-src 'self'${devWsSrc} https://api.ipify.org https://ipinfo.io https://ipwho.is https://dns.google https://api.ipapi.is https://internetdb.shodan.io https://otx.alienvault.com https://stat.ripe.net https://rdap.arin.net`,
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
-      "frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://*.google.com https://*.googleusercontent.com https://*.run.app",
+      "frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://*.google.com https://*.googleusercontent.com https://*.usercontent.goog https://*.run.app",
     ].join('; ');
 
     res.setHeader('Content-Security-Policy', csp);
@@ -391,6 +397,72 @@ async function startServer() {
       const message =
         err instanceof Error ? err.message : 'Unable to complete IP intelligence lookup.';
       return res.status(400).json({ error: message });
+    }
+  });
+
+  // Batch Threat Intelligence lookup route (simultaneous multi-IP analysis)
+  app.post('/api/lookup/batch', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site batch lookup requests are not allowed.' });
+    }
+
+    const clientKey = getClientRateKey(req);
+    const rate = batchRateLimit(clientKey);
+    applyRateHeaders(res, rate);
+    if (!rate.allowed) {
+      return res
+        .status(429)
+        .json({ error: 'Too many batch lookup requests. Please wait a moment and try again.' });
+    }
+
+    const body = req.body as { targets?: unknown; refresh?: unknown } | undefined;
+    if (!body || !Array.isArray(body.targets)) {
+      return res.status(400).json({ error: 'Provide an array of IP addresses or hostnames.' });
+    }
+
+    const refresh = body.refresh === true;
+    if (refresh) {
+      const refreshRate = refreshRateLimit(clientKey);
+      if (!refreshRate.allowed) {
+        applyRateHeaders(res, refreshRate);
+        return res
+          .status(429)
+          .json({ error: 'Too many cache-bypass refresh requests. Please wait a moment.' });
+      }
+    }
+
+    const cleanedTargets: string[] = [];
+    const seen = new Set<string>();
+    for (const item of body.targets) {
+      if (typeof item !== 'string') {
+        return res.status(400).json({ error: 'All batch targets must be text strings.' });
+      }
+      const trimmed = item.trim();
+      if (!trimmed) continue;
+      if (trimmed.length > 512) {
+        return res.status(400).json({ error: 'One or more targets exceed the 512-character limit.' });
+      }
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        cleanedTargets.push(trimmed);
+      }
+    }
+
+    if (cleanedTargets.length === 0) {
+      return res.status(400).json({ error: 'Enter at least one IP address or domain hostname.' });
+    }
+    if (cleanedTargets.length > 25) {
+      return res
+        .status(400)
+        .json({ error: 'Batch requests are limited to 25 unique targets per request.' });
+    }
+
+    try {
+      const batchResult = await lookupIpIntelligenceBatch(cleanedTargets, refresh, 4);
+      return res.json(batchResult);
+    } catch {
+      return res.status(500).json({ error: 'Unable to complete batch intelligence lookup.' });
     }
   });
 

@@ -127,7 +127,7 @@ export function OpenPortsPanel({
                 ))}
               </div>
 
-              <div className="relative">
+              <div className="relative flex-1 sm:flex-initial min-w-[140px]">
                 <Search
                   className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
@@ -138,7 +138,7 @@ export function OpenPortsPanel({
                   onChange={(e) => setPortQuery(e.target.value)}
                   placeholder="Filter ports..."
                   aria-label="Filter open ports"
-                  className="pl-8 pr-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#050506] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/40 w-40"
+                  className="pl-8 pr-3 h-9 sm:h-8 text-xs rounded-md border border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#050506] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/40 w-full sm:w-40"
                 />
               </div>
             </div>
@@ -300,7 +300,7 @@ export function OpenPortsPanel({
                   setShowAllCves(false);
                 }}
                 aria-label="Filter CVEs by year"
-                className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#050506] text-slate-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                className="px-2.5 h-9 sm:h-8 text-xs rounded-md border border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#050506] text-slate-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
               >
                 <option value="all">All Years ({vulnerabilities.length})</option>
                 {cveYears.map((yr) => (
@@ -310,7 +310,7 @@ export function OpenPortsPanel({
                 ))}
               </select>
 
-              <div className="relative">
+              <div className="relative flex-1 sm:flex-initial min-w-[140px]">
                 <Search
                   className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
@@ -321,7 +321,7 @@ export function OpenPortsPanel({
                   onChange={(e) => setCveQuery(e.target.value)}
                   placeholder="Search CVE..."
                   aria-label="Search CVE identifiers"
-                  className="pl-8 pr-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#050506] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/40 w-40"
+                  className="pl-8 pr-3 h-9 sm:h-8 text-xs rounded-md border border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#050506] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-sky-500/40 w-full sm:w-40"
                 />
               </div>
             </div>
