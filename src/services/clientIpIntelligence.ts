@@ -234,15 +234,15 @@ async function queryDnsblDoh(ip: string, ipVersion: 4 | 6): Promise<DnsblCheck[]
     return DNSBL_ZONES.map((z) => ({ ...z, status: 'unavailable', responseCodes: [] }));
   }
 
+  const startedAt = performance.now();
   const reversed = ip.split('.').reverse().join('.');
-  return Promise.all(
+  const results = await Promise.all(
     DNSBL_ZONES.map(async (item): Promise<DnsblCheck> => {
       const res = await fetchJsonSafe<{
         Status?: number;
         Answer?: Array<{ type: number; data: string }>;
       }>(
-        `https://dns.google/resolve?name=${encodeURIComponent(`${reversed}.${item.zone}`)}&type=A`,
-        'doh_dns'
+        `https://dns.google/resolve?name=${encodeURIComponent(`${reversed}.${item.zone}`)}&type=A`
       );
 
       if (!res.ok || !res.data) {
@@ -266,6 +266,16 @@ async function queryDnsblDoh(ip: string, ipVersion: 4 | 6): Promise<DnsblCheck[]
       return { ...item, status: 'listed', responseCodes: validListings };
     })
   );
+
+  const workingCount = results.filter((r) => r.status !== 'unavailable').length;
+  recordClientProviderCall({
+    providerId: 'dnsbl',
+    ok: workingCount > 0,
+    status: workingCount > 0 ? 200 : 0,
+    latencyMs: Math.round(performance.now() - startedAt),
+  });
+
+  return results;
 }
 
 function formatIdentifier(val: string): string {

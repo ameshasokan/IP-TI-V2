@@ -8,6 +8,7 @@ import {
   recordProviderCall,
   setProviderCooldown,
 } from './apiUsage.ts';
+import { encodeBase64Utf8, getRuntimeEnv } from './runtimeEnv.ts';
 
 const USER_AGENT = 'MY-TI-Workbench/1.0';
 const FETCH_TIMEOUT_MS = 6500;
@@ -192,7 +193,7 @@ async function fetchJsonAuth<T>(
 }
 
 function toBase64UrlSafe(value: string): string {
-  return Buffer.from(value, 'utf8').toString('base64');
+  return encodeBase64Utf8(value);
 }
 
 function normalizePulsediveVerdict(
@@ -219,12 +220,12 @@ export async function queryAdditionalProviders(
   const encodedIp = encodeURIComponent(ip);
   const pulsediveUrl = `https://pulsedive.com/indicator/?ioc=${encodeURIComponent(toBase64UrlSafe(ip))}`;
 
-  const abuseKey = process.env.ABUSEIPDB_API_KEY?.trim() || '';
-  const vtKey = process.env.VIRUSTOTAL_API_KEY?.trim() || '';
-  const criminalKey = process.env.CRIMINALIP_API_KEY?.trim() || '';
-  const ipqsKey = process.env.IPQS_API_KEY?.trim() || '';
-  const censysId = process.env.CENSYS_API_ID?.trim() || '';
-  const censysSecret = process.env.CENSYS_API_SECRET?.trim() || '';
+  const abuseKey = getRuntimeEnv('ABUSEIPDB_API_KEY');
+  const vtKey = getRuntimeEnv('VIRUSTOTAL_API_KEY');
+  const criminalKey = getRuntimeEnv('CRIMINALIP_API_KEY');
+  const ipqsKey = getRuntimeEnv('IPQS_API_KEY');
+  const censysId = getRuntimeEnv('CENSYS_API_ID');
+  const censysSecret = getRuntimeEnv('CENSYS_API_SECRET');
   const censysUseV3Pat = Boolean(censysSecret && (censysSecret.startsWith('censys_') || !censysId));
   const censysConfigured = Boolean((censysId && censysSecret) || censysSecret.startsWith('censys_'));
 
@@ -357,7 +358,7 @@ export async function queryAdditionalProviders(
                 labels?: string[];
               };
             }>('censys', `https://search.censys.io/api/v2/hosts/${encodedIp}`, {
-              Authorization: `Basic ${Buffer.from(`${censysId}:${censysSecret}`).toString('base64')}`,
+              Authorization: `Basic ${encodeBase64Utf8(`${censysId}:${censysSecret}`)}`,
             })
         : Promise.resolve(null),
     ]);
