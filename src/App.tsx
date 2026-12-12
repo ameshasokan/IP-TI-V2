@@ -414,44 +414,28 @@ export default function App() {
 
         let data: IpIntelligenceReport | null = null;
         let serverError: Error | null = null;
-        const lookupUrl = `/api/lookup?${params.toString()}`;
 
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          try {
-            const res = await fetch(lookupUrl, {
-              headers: { Accept: 'application/json' },
-              signal: controller.signal,
-            });
-            const contentType = res.headers.get('content-type') ?? '';
-            if (contentType.includes('application/json')) {
-              const payload = await res.json();
-              if (!res.ok) {
-                if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt === 0) {
-                  await new Promise((resolve) => window.setTimeout(resolve, 1000));
-                  continue;
-                }
-                serverError = new Error(
-                  payload?.error || 'Lookup failed. Check the IP address and retry.'
-                );
-              } else {
-                data = payload as IpIntelligenceReport;
-              }
-              break;
-            }
-            if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt === 0) {
-              await new Promise((resolve) => window.setTimeout(resolve, 1000));
-              continue;
-            }
-            break;
-          } catch (apiErr) {
-            if (apiErr instanceof DOMException && apiErr.name === 'AbortError') {
-              return;
-            }
-            if (attempt === 0) {
-              await new Promise((resolve) => window.setTimeout(resolve, 1000));
-              continue;
+        try {
+          const res = await fetch(`/api/lookup?${params.toString()}`, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+          });
+          const contentType = res.headers.get('content-type') ?? '';
+          if (contentType.includes('application/json')) {
+            const payload = await res.json();
+            if (!res.ok) {
+              serverError = new Error(
+                payload?.error || 'Lookup failed. Check the IP address and retry.'
+              );
+            } else {
+              data = payload as IpIntelligenceReport;
             }
           }
+        } catch (apiErr) {
+          if (apiErr instanceof DOMException && apiErr.name === 'AbortError') {
+            return;
+          }
+          // Network or non-JSON proxy error falls through to direct browser lookup
         }
 
         if (serverError) {

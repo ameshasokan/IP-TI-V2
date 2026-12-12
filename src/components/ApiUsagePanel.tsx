@@ -20,28 +20,7 @@ interface ApiUsagePanelProps {
   onInspectIp: (ip: string) => void;
 }
 
-type ProviderFilter = 'all' | 'threat_intel' | 'active' | 'keyed';
-
-function formatCategoryLabel(category: ProviderUsageEntry['category']): string {
-  switch (category) {
-    case 'threat_intel':
-      return 'Threat Intel';
-    case 'geo_privacy':
-      return 'Geo & Privacy';
-    case 'network':
-      return 'Network & WHOIS';
-  }
-}
-
-function getAccessLabel(entry: ProviderUsageEntry, clientFallbackMode: boolean): string {
-  if (entry.tier === 'keyed') {
-    if (entry.configured) return 'API Key Active';
-    return clientFallbackMode ? 'Server Key Only' : 'Not Configured';
-  }
-  if (entry.id === 'talos') return 'Portal Lookup';
-  if (clientFallbackMode && !entry.configured) return 'Server Feed Only';
-  return 'Public API';
-}
+type ProviderFilter = 'active' | 'keyed' | 'all';
 
 function formatRelativeReset(iso: string | null): string {
   if (!iso) return '—';
@@ -73,26 +52,21 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
   const [probing, setProbing] = useState<boolean>(false);
   const [resetting, setResetting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<ProviderFilter>('all');
+  const [filter, setFilter] = useState<ProviderFilter>('active');
 
   const [clientFallbackMode, setClientFallbackMode] = useState<boolean>(false);
 
   const fetchUsage = useCallback(async (probe = false, signal?: AbortSignal) => {
-    setError(null);
     if (probe) {
       setProbing(true);
     } else {
       setLoading(true);
     }
+    setError(null);
 
     const requestEndpoint = async (
       endpoint: string
-    ): Promise<{
-      snapshot?: ApiUsageSnapshot;
-      apiError?: string;
-      transient?: boolean;
-      nonJson?: boolean;
-    }> => {
+    ): Promise<{ snapshot?: ApiUsageSnapshot; apiError?: string; transient?: boolean; nonJson?: boolean }> => {
       try {
         const res = await fetch(endpoint, {
           headers: { Accept: 'application/json' },
@@ -122,42 +96,45 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
       }
     };
 
-    const sleep = (ms: number) =>
-      new Promise<void>((resolve) => {
-        window.setTimeout(resolve, ms);
-      });
-
     try {
-      // Phase 1: Always confirm server snapshot fast via /api/usage (with cold-start backoff retries)
-      let baseAttempt = await requestEndpoint('/api/usage');
-      const retryDelays = [700, 1400, 2200];
-      for (const delay of retryDelays) {
-        if (baseAttempt.snapshot || !baseAttempt.transient || signal?.aborted) break;
-        await sleep(delay);
-        if (signal?.aborted) return;
-        baseAttempt = await requestEndpoint('/api/usage');
-      }
-
-      if (baseAttempt.snapshot) {
+      const first = await requestEndpoint(probe ? '/api/usage?probe=1' : '/api/usage');
+      if (first.snapshot) {
         setClientFallbackMode(false);
-        setSnapshot(baseAttempt.snapshot);
-        setLoading(false);
-
-        // Phase 2: Run live upstream quota probe without risking fallback to client-only mode
-        if (probe && !signal?.aborted) {
-          const probeAttempt = await requestEndpoint('/api/usage?probe=1');
-          if (probeAttempt.snapshot && !signal?.aborted) {
-            setSnapshot(probeAttempt.snapshot);
-          }
-        }
+        setSnapshot(first.snapshot);
         return;
       }
 
-      if (baseAttempt.apiError) {
-        throw new Error(baseAttempt.apiError);
+      // If live quota probe hit a limit or transient error, try cached server snapshot
+      if (probe && (first.transient || first.apiError)) {
+        const cachedAttempt = await requestEndpoint('/api/usage');
+        if (cachedAttempt.snapshot) {
+          setClientFallbackMode(false);
+          setSnapshot(cachedAttempt.snapshot);
+          return;
+        }
       }
 
-      if (baseAttempt.nonJson) {
+      // If proxy is temporarily warming up (502/503/504), pause briefly and retry once
+      if (first.transient && !signal?.aborted) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1100));
+        if (signal?.aborted) return;
+        const retryAttempt = await requestEndpoint('/api/usage');
+        if (retryAttempt.snapshot) {
+          setClientFallbackMode(false);
+          setSnapshot(retryAttempt.snapshot);
+          return;
+        }
+        if (retryAttempt.apiError) {
+          throw new Error(retryAttempt.apiError);
+        }
+      }
+
+      if (first.apiError) {
+        throw new Error(first.apiError);
+      }
+
+      // Non-JSON response (e.g. static SPA fallback): seamlessly switch to browser-side telemetry
+      if (first.nonJson) {
         setClientFallbackMode(true);
         setSnapshot(getClientUsageSnapshot());
         return;
@@ -177,7 +154,7 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
     }
   }, []);
 
-  // Load cached server snapshot immediately, then probe live upstream quotas
+  // Load with live quota probe on first visit so keyed credit balances appear immediately
   useEffect(() => {
     const controller = new AbortController();
     void fetchUsage(true, controller.signal);
@@ -218,9 +195,6 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
 
   const filteredProviders = useMemo(() => {
     if (!snapshot) return [];
-    if (filter === 'threat_intel') {
-      return snapshot.providers.filter((p) => p.category === 'threat_intel');
-    }
     if (filter === 'keyed') {
       return snapshot.providers.filter((p) => p.tier === 'keyed');
     }
@@ -229,11 +203,6 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
     }
     return snapshot.providers;
   }, [snapshot, filter]);
-
-  const threatIntelCount = useMemo(
-    () => (snapshot ? snapshot.providers.filter((p) => p.category === 'threat_intel').length : 0),
-    [snapshot]
-  );
 
   const activeCount = useMemo(
     () => (snapshot ? snapshot.providers.filter((p) => p.configured || p.totalCalls > 0).length : 0),
@@ -365,22 +334,6 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
         )}
       </div>
 
-      {/* Static Host Mode Notice */}
-      {clientFallbackMode && !error && (
-        <div
-          role="status"
-          className="flex items-start gap-3 p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-300"
-        >
-          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-          <div className="min-w-0 space-y-0.5">
-            <p className="font-semibold">Static-only host detected — backend Threat Intel APIs inactive</p>
-            <p className="opacity-90 leading-relaxed">
-              This deployment is serving static frontend assets without a live backend API server. Keyed engines (AbuseIPDB, VirusTotal, Criminal IP, IPQualityScore, Shodan API, Censys) and CORS-restricted feeds (GreyNoise, Pulsedive, CINS Score, Feodo Tracker, proxycheck.io, ip-api.com) require running the Node/Express server; direct browser-CORS feeds remain active.
-            </p>
-          </div>
-        </div>
-      )}
-
       {/* Inline Error */}
       {error && (
         <div
@@ -413,21 +366,20 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
                 Provider Usage &amp; Quota Breakdown
               </h2>
               <p className="text-xs text-slate-500 dark:text-zinc-400">
-                Includes all keyed TI engines, community feeds, DNSBL zones, Geo/Privacy, and Network registries
+                AbuseIPDB &amp; ip-api.com update from response headers on each lookup; Criminal IP, VirusTotal, Shodan &amp; Censys support live quota probes
               </p>
             </div>
 
             <div
-              className="inline-flex flex-wrap items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80 self-start sm:self-auto"
+              className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80 self-start sm:self-auto"
               role="tablist"
               aria-label="Filter API providers"
             >
               {(
                 [
-                  ['all', `All (${snapshot.providers.length})`],
-                  ['threat_intel', `Threat Intel (${threatIntelCount})`],
                   ['active', `Active (${activeCount})`],
                   ['keyed', `Keyed APIs (${keyedCount})`],
+                  ['all', `All (${snapshot.providers.length})`],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -454,7 +406,7 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] text-xs font-medium text-slate-500 dark:text-zinc-400">
-                    <th className="py-2 pl-4 pr-3 w-48">Provider</th>
+                    <th className="py-2 pl-4 pr-3 w-44">Provider</th>
                     <th className="py-2 px-3 w-36">Access</th>
                     <th className="py-2 px-3 text-right w-32">Calls (OK / Err)</th>
                     <th className="py-2 px-3 min-w-[260px]">Quota / Remaining</th>
@@ -476,8 +428,6 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
                         : pct >= 70
                         ? 'bg-amber-500'
                         : 'bg-emerald-500';
-                    const accessLabel = getAccessLabel(entry, clientFallbackMode);
-                    const categoryLabel = formatCategoryLabel(entry.category);
 
                     return (
                       <tr
@@ -488,10 +438,11 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
                           <div className="font-medium text-slate-900 dark:text-zinc-100">
                             {entry.name}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-                            {categoryLabel}
-                            {entry.quota.plan ? ` · ${entry.quota.plan}` : ''}
-                          </div>
+                          {entry.quota.plan && (
+                            <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                              {entry.quota.plan}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-2.5 px-3 whitespace-nowrap">
@@ -499,31 +450,18 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
                             entry.configured ? (
                               <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
                                 <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                {accessLabel}
+                                API Key Active
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
                                 <KeyRound className="w-3.5 h-3.5 shrink-0 opacity-60" aria-hidden="true" />
-                                {accessLabel}
+                                Not Configured
                               </span>
                             )
                           ) : (
-                            <span
-                              className={`inline-flex items-center gap-1.5 ${
-                                entry.configured
-                                  ? 'text-slate-600 dark:text-zinc-300'
-                                  : 'text-slate-500 dark:text-zinc-400'
-                              }`}
-                            >
-                              <ShieldCheck
-                                className={`w-3.5 h-3.5 shrink-0 ${
-                                  entry.configured
-                                    ? 'text-sky-600 dark:text-sky-400'
-                                    : 'text-slate-400 dark:text-zinc-500'
-                                }`}
-                                aria-hidden="true"
-                              />
-                              {accessLabel}
+                            <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-zinc-300">
+                              <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                              Public API
                             </span>
                           )}
                         </td>
@@ -658,7 +596,11 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
                           {entry.name}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-                          {formatCategoryLabel(entry.category)} · {getAccessLabel(entry, clientFallbackMode)}
+                          {entry.tier === 'keyed'
+                            ? entry.configured
+                              ? 'API Key Active'
+                              : 'Not Configured'
+                            : 'Public API'}
                           {entry.quota.plan ? ` · ${entry.quota.plan}` : ''}
                         </div>
                       </div>

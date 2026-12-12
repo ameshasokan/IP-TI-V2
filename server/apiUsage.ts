@@ -1,19 +1,18 @@
+import { readFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type {
   ApiUsageSnapshot,
   LookupUsageEvent,
   ProviderQuotaInfo,
   ProviderUsageEntry,
 } from '../src/types/threatIntel.ts';
-import { encodeBase64Utf8, getRuntimeEnv } from './runtimeEnv.ts';
 
 const USER_AGENT = 'MY-TI-Workbench/1.0';
-const PROBE_TIMEOUT_MS = 4500;
+const PROBE_TIMEOUT_MS = 6000;
 const PROBE_COOLDOWN_MS = 15_000;
-const isCloudflareWorker =
-  typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
-const isNodeRuntime =
-  !isCloudflareWorker && typeof process !== 'undefined' && Boolean(process.versions?.node);
-
+const USAGE_FILE_PATH = path.join(os.tmpdir(), 'myti-api-usage-v1.json');
 const SECRET_ENV_VARS = [
   'ABUSEIPDB_API_KEY',
   'CENSYS_API_ID',
@@ -33,7 +32,7 @@ function redactSecrets(input: string): string {
     '$1[REDACTED]'
   );
   for (const varName of SECRET_ENV_VARS) {
-    const val = getRuntimeEnv(varName);
+    const val = process.env[varName]?.trim();
     if (val && val.length >= 6 && sanitized.includes(val)) {
       sanitized = sanitized.split(val).join('[REDACTED]');
     }
@@ -141,42 +140,6 @@ const PROVIDER_CATALOG: ProviderDefinition[] = [
     keyEnvVar: null,
     dashboardUrl: 'https://internetdb.shodan.io/',
     defaultNote: 'Free unauthenticated open ports, CPE & CVE lookups',
-  },
-  {
-    id: 'cins_army',
-    name: 'CINS Score (CI Army)',
-    category: 'threat_intel',
-    tier: 'public',
-    keyEnvVar: null,
-    dashboardUrl: 'https://cinsscore.com/',
-    defaultNote: 'Synced every 6 hours from ci-badguys.txt threat feed',
-  },
-  {
-    id: 'feodo_tracker',
-    name: 'Feodo Tracker (abuse.ch)',
-    category: 'threat_intel',
-    tier: 'public',
-    keyEnvVar: null,
-    dashboardUrl: 'https://feodotracker.abuse.ch/',
-    defaultNote: 'Synced every 6 hours from abuse.ch botnet C2 blocklist',
-  },
-  {
-    id: 'dnsbl',
-    name: 'DNSBL Blocklist Audit',
-    category: 'threat_intel',
-    tier: 'public',
-    keyEnvVar: null,
-    dashboardUrl: 'https://www.spamcop.net/',
-    defaultNote: 'Queries 6 real-time DNS blocklists (SpamCop, Barracuda, DroneBL, CBL, Tor, PSBL)',
-  },
-  {
-    id: 'talos',
-    name: 'Cisco Talos Intelligence',
-    category: 'threat_intel',
-    tier: 'public',
-    keyEnvVar: null,
-    dashboardUrl: 'https://www.talosintelligence.com/reputation_center',
-    defaultNote: 'Direct reputation center portal link per IP (no public REST API)',
   },
   {
     id: 'ipinfo',
@@ -311,83 +274,55 @@ function createInitialState(): PersistedUsageState {
   };
 }
 
-let state: PersistedUsageState = createInitialState();
-let persistTimer: ReturnType<typeof setTimeout> | null = null;
-let diskInitDone = !isNodeRuntime;
-let diskInitPromise: Promise<void> | null = null;
-
-async function ensureDiskStateLoaded(): Promise<void> {
-  if (diskInitDone) return;
-  if (diskInitPromise) return diskInitPromise;
-  diskInitPromise = (async () => {
-    try {
-      const [{ default: fs }, { default: os }, { default: path }] = await Promise.all([
-        import('node:fs/promises'),
-        import('node:os'),
-        import('node:path'),
-      ]);
-      const usagePath = path.join(os.tmpdir(), 'myti-api-usage-v1.json');
-      const raw = await fs.readFile(usagePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<PersistedUsageState>;
-      if (parsed && typeof parsed === 'object') {
-        const merged = createInitialState();
-        if (typeof parsed.trackingStartedAt === 'string') {
-          merged.trackingStartedAt = parsed.trackingStartedAt;
-        }
-        if (typeof parsed.probedAt === 'string' || parsed.probedAt === null) {
-          merged.probedAt = parsed.probedAt ?? null;
-        }
-        if (typeof parsed.totalLookups === 'number') merged.totalLookups = parsed.totalLookups;
-        if (typeof parsed.liveLookups === 'number') merged.liveLookups = parsed.liveLookups;
-        if (typeof parsed.cacheHits === 'number') merged.cacheHits = parsed.cacheHits;
-        if (Array.isArray(parsed.recentLookups)) {
-          merged.recentLookups = parsed.recentLookups.slice(0, 20);
-        }
-        if (parsed.providers && typeof parsed.providers === 'object') {
-          for (const def of PROVIDER_CATALOG) {
-            const saved = parsed.providers[def.id];
-            if (saved && typeof saved === 'object') {
-              merged.providers[def.id] = {
-                ...createEmptyProviderState(),
-                ...saved,
-                quota: {
-                  ...createEmptyQuota(),
-                  ...(saved.quota ?? {}),
-                },
-              };
-            }
+function loadInitialStateFromDisk(): PersistedUsageState {
+  const merged = createInitialState();
+  try {
+    const raw = readFileSync(USAGE_FILE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PersistedUsageState>;
+    if (parsed && typeof parsed === 'object') {
+      if (typeof parsed.trackingStartedAt === 'string') {
+        merged.trackingStartedAt = parsed.trackingStartedAt;
+      }
+      if (typeof parsed.probedAt === 'string' || parsed.probedAt === null) {
+        merged.probedAt = parsed.probedAt ?? null;
+      }
+      if (typeof parsed.totalLookups === 'number') merged.totalLookups = parsed.totalLookups;
+      if (typeof parsed.liveLookups === 'number') merged.liveLookups = parsed.liveLookups;
+      if (typeof parsed.cacheHits === 'number') merged.cacheHits = parsed.cacheHits;
+      if (Array.isArray(parsed.recentLookups)) {
+        merged.recentLookups = parsed.recentLookups.slice(0, 20);
+      }
+      if (parsed.providers && typeof parsed.providers === 'object') {
+        for (const def of PROVIDER_CATALOG) {
+          const saved = parsed.providers[def.id];
+          if (saved && typeof saved === 'object') {
+            merged.providers[def.id] = {
+              ...createEmptyProviderState(),
+              ...saved,
+              quota: {
+                ...createEmptyQuota(),
+                ...(saved.quota ?? {}),
+              },
+            };
           }
         }
-        // Only apply disk state if no fresh lookups ran before initial read finished
-        if (state.totalLookups === 0 && Object.values(state.providers).every((p) => p.totalCalls === 0)) {
-          state = merged;
-        }
       }
-    } catch {
-      // First run or unreadable cache file — start fresh
-    } finally {
-      diskInitDone = true;
     }
-  })();
-  return diskInitPromise;
+  } catch {
+    // First run or unreadable cache file — start fresh
+  }
+  return merged;
 }
 
-if (isNodeRuntime) {
-  void ensureDiskStateLoaded();
-}
+let state: PersistedUsageState = loadInitialStateFromDisk();
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
 function schedulePersist(): void {
-  if (!isNodeRuntime || persistTimer) return;
+  if (persistTimer) return;
   persistTimer = setTimeout(async () => {
     persistTimer = null;
     try {
-      const [{ default: fs }, { default: os }, { default: path }] = await Promise.all([
-        import('node:fs/promises'),
-        import('node:os'),
-        import('node:path'),
-      ]);
-      const usagePath = path.join(os.tmpdir(), 'myti-api-usage-v1.json');
-      await fs.writeFile(usagePath, JSON.stringify(state), {
+      await fs.writeFile(USAGE_FILE_PATH, JSON.stringify(state), {
         encoding: 'utf8',
         mode: 0o600,
       });
@@ -431,12 +366,12 @@ export function setProviderCooldown(
 
 function isProviderConfigured(def: ProviderDefinition): boolean {
   if (def.id === 'censys') {
-    const id = getRuntimeEnv('CENSYS_API_ID');
-    const secret = getRuntimeEnv('CENSYS_API_SECRET');
+    const id = process.env.CENSYS_API_ID?.trim() || '';
+    const secret = process.env.CENSYS_API_SECRET?.trim() || '';
     return Boolean((id && secret) || secret.startsWith('censys_'));
   }
   if (def.tier === 'keyed' && def.keyEnvVar) {
-    return Boolean(getRuntimeEnv(def.keyEnvVar));
+    return Boolean(process.env[def.keyEnvVar]?.trim());
   }
   return true;
 }
@@ -615,7 +550,7 @@ export function recordLookupEvent(params: {
 }
 
 async function probeCriminalIpQuota(): Promise<void> {
-  const apiKey = getRuntimeEnv('CRIMINALIP_API_KEY');
+  const apiKey = process.env.CRIMINALIP_API_KEY?.trim();
   if (!apiKey) return;
   try {
     const res = await fetch('https://api.criminalip.io/v1/user/me', {
@@ -699,7 +634,7 @@ async function probeCriminalIpQuota(): Promise<void> {
 }
 
 async function probeVirusTotalQuota(): Promise<void> {
-  const apiKey = getRuntimeEnv('VIRUSTOTAL_API_KEY');
+  const apiKey = process.env.VIRUSTOTAL_API_KEY?.trim();
   if (!apiKey) return;
   try {
     const res = await fetch(
@@ -755,7 +690,7 @@ async function probeVirusTotalQuota(): Promise<void> {
 }
 
 async function probeShodanQuota(): Promise<void> {
-  const apiKey = getRuntimeEnv('SHODAN_API_KEY');
+  const apiKey = process.env.SHODAN_API_KEY?.trim();
   if (!apiKey) return;
   try {
     const res = await fetch(
@@ -803,8 +738,8 @@ async function probeShodanQuota(): Promise<void> {
 }
 
 async function probeCensysQuota(): Promise<void> {
-  const id = getRuntimeEnv('CENSYS_API_ID');
-  const secret = getRuntimeEnv('CENSYS_API_SECRET');
+  const id = process.env.CENSYS_API_ID?.trim();
+  const secret = process.env.CENSYS_API_SECRET?.trim();
   if (!secret) return;
 
   if (secret.startsWith('censys_') || !id) {
@@ -828,7 +763,7 @@ async function probeCensysQuota(): Promise<void> {
       headers: {
         'User-Agent': USER_AGENT,
         Accept: 'application/json',
-        Authorization: `Basic ${encodeBase64Utf8(`${id}:${secret}`)}`,
+        Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`,
       },
     });
     if (!res.ok) return;
@@ -890,7 +825,6 @@ export async function probeLiveProviderQuotas(): Promise<void> {
 }
 
 export async function resetUsageCounters(): Promise<void> {
-  await ensureDiskStateLoaded();
   providerCooldowns.clear();
   const next = createInitialState();
   // Preserve already-known upstream quota snapshots while resetting local call counters
@@ -906,7 +840,6 @@ export async function resetUsageCounters(): Promise<void> {
 }
 
 export async function getApiUsageSnapshot(activeCacheEntries: number): Promise<ApiUsageSnapshot> {
-  await ensureDiskStateLoaded();
 
   const providers: ProviderUsageEntry[] = PROVIDER_CATALOG.map((def) => {
     const stored = state.providers[def.id] ?? createEmptyProviderState();
