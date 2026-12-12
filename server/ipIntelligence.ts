@@ -466,8 +466,9 @@ async function queryDnsbl(ip: string, ipVersion: 4 | 6): Promise<DnsblCheck[]> {
     return BASE_DNSBL_ZONES.map((z) => ({ ...z, status: 'unavailable', responseCodes: [] }));
   }
 
+  const startedAt = Date.now();
   const reversed = ip.split('.').reverse().join('.');
-  return Promise.all(
+  const results = await Promise.all(
     BASE_DNSBL_ZONES.map(async (item): Promise<DnsblCheck> => {
       const queryHost = `${reversed}.${item.zone}`;
       try {
@@ -493,6 +494,21 @@ async function queryDnsbl(ip: string, ipVersion: 4 | 6): Promise<DnsblCheck[]> {
       }
     })
   );
+
+  const workingCount = results.filter((r) => r.status !== 'unavailable').length;
+  const listedCount = results.filter((r) => r.status === 'listed').length;
+  recordProviderCall({
+    providerId: 'dnsbl',
+    ok: workingCount > 0,
+    status: workingCount > 0 ? 200 : 0,
+    latencyMs: Date.now() - startedAt,
+    errorMessage: workingCount === 0 ? 'All DNSBL zones timed out or unreachable' : null,
+    quotaOverride: {
+      note: `${listedCount}/${workingCount} DNSBL zones listed (${BASE_DNSBL_ZONES.length} checked)`,
+    },
+  });
+
+  return results;
 }
 
 function formatVcardAddress(field: unknown): string | null {

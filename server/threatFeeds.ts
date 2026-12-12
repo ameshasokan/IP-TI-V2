@@ -1,4 +1,5 @@
 import net from 'node:net';
+import { recordProviderCall } from './apiUsage.ts';
 
 const FEED_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FETCH_TIMEOUT_MS = 8000;
@@ -33,31 +34,61 @@ function parseCinsList(text: string): Set<string> {
   return set;
 }
 
-async function fetchText(url: string): Promise<string | null> {
+interface FeedFetchResult {
+  text: string | null;
+  ok: boolean;
+  status: number;
+  latencyMs: number;
+  errorMessage: string | null;
+}
+
+async function fetchFeedText(url: string): Promise<FeedFetchResult> {
+  const startedAt = Date.now();
   try {
     const res = await fetch(url, {
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: { 'User-Agent': USER_AGENT },
     });
-    if (!res.ok) return null;
-    return await res.text();
+    const latencyMs = Date.now() - startedAt;
+    if (!res.ok) {
+      return {
+        text: null,
+        ok: false,
+        status: res.status,
+        latencyMs,
+        errorMessage: `HTTP ${res.status}`,
+      };
+    }
+    return {
+      text: await res.text(),
+      ok: true,
+      status: res.status,
+      latencyMs,
+      errorMessage: null,
+    };
   } catch {
-    return null;
+    return {
+      text: null,
+      ok: false,
+      status: 0,
+      latencyMs: Date.now() - startedAt,
+      errorMessage: 'Feed fetch timed out or unreachable',
+    };
   }
 }
 
 async function loadFeeds(): Promise<FeedCacheState> {
-  const [cinsTxt, feodoTxt] = await Promise.all([
-    fetchText('https://cinsscore.com/list/ci-badguys.txt'),
-    fetchText('https://feodotracker.abuse.ch/downloads/ipblocklist.json'),
+  const [cinsRes, feodoRes] = await Promise.all([
+    fetchFeedText('https://cinsscore.com/list/ci-badguys.txt'),
+    fetchFeedText('https://feodotracker.abuse.ch/downloads/ipblocklist.json'),
   ]);
 
-  const cinsBadGuys = cinsTxt ? parseCinsList(cinsTxt) : feedCache?.cinsBadGuys ?? new Set();
+  const cinsBadGuys = cinsRes.text ? parseCinsList(cinsRes.text) : feedCache?.cinsBadGuys ?? new Set();
   const feodoMap = new Map<string, FeodoEntry>();
 
-  if (feodoTxt) {
+  if (feodoRes.text) {
     try {
-      const parsed = JSON.parse(feodoTxt);
+      const parsed = JSON.parse(feodoRes.text);
       if (Array.isArray(parsed)) {
         for (const item of parsed as FeodoEntry[]) {
           if (item && typeof item.ip_address === 'string') {
@@ -71,6 +102,30 @@ async function loadFeeds(): Promise<FeedCacheState> {
   } else if (feedCache) {
     for (const [k, v] of feedCache.feodoMap) feodoMap.set(k, v);
   }
+
+  recordProviderCall({
+    providerId: 'cins_army',
+    ok: cinsRes.ok,
+    status: cinsRes.status,
+    latencyMs: cinsRes.latencyMs,
+    errorMessage: cinsRes.errorMessage,
+    quotaOverride:
+      cinsBadGuys.size > 0
+        ? { note: `${cinsBadGuys.size.toLocaleString()} malicious IPs loaded (6h cache)` }
+        : undefined,
+  });
+
+  recordProviderCall({
+    providerId: 'feodo_tracker',
+    ok: feodoRes.ok,
+    status: feodoRes.status,
+    latencyMs: feodoRes.latencyMs,
+    errorMessage: feodoRes.errorMessage,
+    quotaOverride:
+      feodoMap.size > 0
+        ? { note: `${feodoMap.size.toLocaleString()} botnet C2 IPs loaded (6h cache)` }
+        : undefined,
+  });
 
   feedCache = {
     loadedAt: Date.now(),
