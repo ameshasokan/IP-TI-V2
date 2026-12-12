@@ -365,6 +365,22 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
         )}
       </div>
 
+      {/* Static Host Mode Notice */}
+      {clientFallbackMode && !error && (
+        <div
+          role="status"
+          className="flex items-start gap-3 p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-300"
+        >
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          <div className="min-w-0 space-y-0.5">
+            <p className="font-semibold">Static-only host detected — backend Threat Intel APIs inactive</p>
+            <p className="opacity-90 leading-relaxed">
+              This deployment is serving static frontend assets without a live backend API server. Keyed engines (AbuseIPDB, VirusTotal, Criminal IP, IPQualityScore, Shodan API, Censys) and CORS-restricted feeds (GreyNoise, Pulsedive, CINS Score, Feodo Tracker, proxycheck.io, ip-api.com) require running the Node/Express server; direct browser-CORS feeds remain active.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Inline Error */}
       {error && (
         <div
