@@ -1,5 +1,3 @@
-import dns from 'node:dns/promises';
-import net from 'node:net';
 import type {
   BatchLookupItemResult,
   BatchLookupResponse,
@@ -31,11 +29,70 @@ import {
   recordProviderCall,
   setProviderCooldown,
 } from './apiUsage.ts';
+import { getRuntimeEnv } from './runtimeEnv.ts';
 
 const USER_AGENT = 'MY-TI-Workbench/1.0';
 const FETCH_TIMEOUT_MS = 6500;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
+
+const isCloudflareWorker =
+  typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
+const isNodeRuntime =
+  !isCloudflareWorker && typeof process !== 'undefined' && Boolean(process.versions?.node);
+
+let cachedNodeDns: typeof import('node:dns/promises') | null | undefined;
+
+async function getNodeDns(): Promise<typeof import('node:dns/promises') | null> {
+  if (!isNodeRuntime) return null;
+  if (cachedNodeDns !== undefined) return cachedNodeDns;
+  try {
+    cachedNodeDns = await import('node:dns/promises');
+  } catch {
+    cachedNodeDns = null;
+  }
+  return cachedNodeDns;
+}
+
+const IPV4_REGEX =
+  /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const IPV6_REGEX =
+  /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$/;
+
+export function detectIpVersion(value: string): 0 | 4 | 6 {
+  if (IPV4_REGEX.test(value)) return 4;
+  if (IPV6_REGEX.test(value)) return 6;
+  return 0;
+}
+
+async function resolveDnsOverHttps(
+  name: string,
+  type: 'A' | 'AAAA' | 'PTR'
+): Promise<{ status: number; answers: Array<{ type: number; data: string }> } | null> {
+  try {
+    const res = await fetch(
+      `https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`,
+      {
+        signal: AbortSignal.timeout(3500),
+        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      Status?: number;
+      Answer?: Array<{ type?: number; data?: string }>;
+    };
+    const answers = Array.isArray(json.Answer)
+      ? json.Answer.filter(
+          (a): a is { type: number; data: string } =>
+            typeof a?.type === 'number' && typeof a?.data === 'string'
+        )
+      : [];
+    return { status: typeof json.Status === 'number' ? json.Status : 0, answers };
+  } catch {
+    return null;
+  }
+}
 
 function sanitizeHttpsUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -172,7 +229,7 @@ export function classifyReservedIp(ip: string): {
   range: string | null;
   reason: string | null;
 } {
-  const ver = net.isIP(ip);
+  const ver = detectIpVersion(ip);
   if (ver === 4) {
     const reservedRanges: Array<[string, number, string]> = [
       ['0.0.0.0', 8, 'RFC 1122 — Current network / Unspecified address space'],
@@ -220,7 +277,7 @@ export function classifyReservedIp(ip: string): {
     }
     if (lower.startsWith('::ffff:') || lower.startsWith('0:0:0:0:0:ffff:')) {
       const mapped = lower.replace(/^(?:0:0:0:0:0|::)ffff:/, '');
-      if (net.isIPv4(mapped)) return classifyReservedIp(mapped);
+      if (detectIpVersion(mapped) === 4) return classifyReservedIp(mapped);
       const hexParts = mapped.split(':');
       if (hexParts.length === 2 && /^[0-9a-f]{1,4}$/.test(hexParts[0]) && /^[0-9a-f]{1,4}$/.test(hexParts[1])) {
         const hi = Number.parseInt(hexParts[0], 16);
@@ -271,7 +328,7 @@ export async function resolveTargetInput(rawInput: string): Promise<{
   const unwrapped =
     candidate.startsWith('[') && candidate.endsWith(']') ? candidate.slice(1, -1) : candidate;
 
-  const ipVer = net.isIP(unwrapped);
+  const ipVer = detectIpVersion(unwrapped);
   if (ipVer === 4 || ipVer === 6) {
     return { ip: unwrapped, ipVersion: ipVer, resolvedFromHostname: null };
   }
@@ -287,15 +344,38 @@ export async function resolveTargetInput(rawInput: string): Promise<{
   }
 
   try {
-    const records = await dns.lookup(unwrapped, { all: true, verbatim: false });
-    if (!Array.isArray(records) || records.length === 0) {
-      throw new Error('No DNS records returned');
+    const nodeDns = await getNodeDns();
+    if (nodeDns) {
+      const records = await nodeDns.lookup(unwrapped, { all: true, verbatim: false });
+      if (Array.isArray(records) && records.length > 0) {
+        const reservedRecord = records.find((r) => classifyReservedIp(r.address).isReserved);
+        const chosen = reservedRecord ?? records[0];
+        const family = chosen.family === 6 ? 6 : 4;
+        return { ip: chosen.address, ipVersion: family, resolvedFromHostname: unwrapped };
+      }
     }
-    // If any resolved address is private/reserved (e.g. DNS rebinding / localhost alias), handle safely as reserved
-    const reservedRecord = records.find((r) => classifyReservedIp(r.address).isReserved);
-    const chosen = reservedRecord ?? records[0];
-    const family = chosen.family === 6 ? 6 : 4;
-    return { ip: chosen.address, ipVersion: family, resolvedFromHostname: unwrapped };
+
+    const aRes = await resolveDnsOverHttps(unwrapped, 'A');
+    const aRecords = (aRes?.answers ?? []).filter((a) => a.type === 1 && IPV4_REGEX.test(a.data));
+    if (aRecords.length > 0) {
+      const reservedA = aRecords.find((a) => classifyReservedIp(a.data).isReserved);
+      return { ip: (reservedA ?? aRecords[0]).data, ipVersion: 4, resolvedFromHostname: unwrapped };
+    }
+
+    const aaaaRes = await resolveDnsOverHttps(unwrapped, 'AAAA');
+    const aaaaRecords = (aaaaRes?.answers ?? []).filter(
+      (a) => a.type === 28 && IPV6_REGEX.test(a.data)
+    );
+    if (aaaaRecords.length > 0) {
+      const reservedAaaa = aaaaRecords.find((a) => classifyReservedIp(a.data).isReserved);
+      return {
+        ip: (reservedAaaa ?? aaaaRecords[0]).data,
+        ipVersion: 6,
+        resolvedFromHostname: unwrapped,
+      };
+    }
+
+    throw new Error('No DNS records returned');
   } catch {
     throw new Error(`Could not resolve hostname "${unwrapped}" to an IP address.`);
   }
@@ -461,6 +541,22 @@ function mapVulnerabilities(vulns: string[]): VulnerabilityEntry[] {
     });
 }
 
+async function queryPtrRecords(ip: string, ipVersion: 4 | 6): Promise<string[]> {
+  const nodeDns = await getNodeDns();
+  if (nodeDns) {
+    try {
+      return await nodeDns.reverse(ip);
+    } catch {
+      return [];
+    }
+  }
+  if (ipVersion !== 4) return [];
+  const reversed = ip.split('.').reverse().join('.');
+  const res = await resolveDnsOverHttps(`${reversed}.in-addr.arpa`, 'PTR');
+  if (!res) return [];
+  return res.answers.filter((a) => a.type === 12).map((a) => a.data.replace(/\.$/, ''));
+}
+
 async function queryDnsbl(ip: string, ipVersion: 4 | 6): Promise<DnsblCheck[]> {
   if (ipVersion !== 4) {
     return BASE_DNSBL_ZONES.map((z) => ({ ...z, status: 'unavailable', responseCodes: [] }));
@@ -468,30 +564,50 @@ async function queryDnsbl(ip: string, ipVersion: 4 | 6): Promise<DnsblCheck[]> {
 
   const startedAt = Date.now();
   const reversed = ip.split('.').reverse().join('.');
+  const nodeDns = await getNodeDns();
+
   const results = await Promise.all(
     BASE_DNSBL_ZONES.map(async (item): Promise<DnsblCheck> => {
       const queryHost = `${reversed}.${item.zone}`;
-      try {
-        const records = await Promise.race([
-          dns.resolve4(queryHost),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('ETIMEOUT')), 3500)
-          ),
-        ]);
-        const validListings = records.filter(
-          (code) => code.startsWith('127.') && !code.startsWith('127.255.255.')
-        );
-        if (validListings.length === 0) {
+      if (nodeDns) {
+        try {
+          const records = await Promise.race([
+            nodeDns.resolve4(queryHost),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('ETIMEOUT')), 3500)
+            ),
+          ]);
+          const validListings = records.filter(
+            (code) => code.startsWith('127.') && !code.startsWith('127.255.255.')
+          );
+          if (validListings.length === 0) {
+            return { ...item, status: 'unavailable', responseCodes: [] };
+          }
+          return { ...item, status: 'listed', responseCodes: validListings };
+        } catch (err: unknown) {
+          const code = (err as { code?: string })?.code;
+          if (code === 'ENOTFOUND' || code === 'ENODATA') {
+            return { ...item, status: 'clean', responseCodes: [] };
+          }
           return { ...item, status: 'unavailable', responseCodes: [] };
         }
-        return { ...item, status: 'listed', responseCodes: validListings };
-      } catch (err: unknown) {
-        const code = (err as { code?: string })?.code;
-        if (code === 'ENOTFOUND' || code === 'ENODATA') {
-          return { ...item, status: 'clean', responseCodes: [] };
-        }
+      }
+
+      const doh = await resolveDnsOverHttps(queryHost, 'A');
+      if (!doh) {
         return { ...item, status: 'unavailable', responseCodes: [] };
       }
+      if (doh.status === 3 || doh.answers.length === 0) {
+        return { ...item, status: 'clean', responseCodes: [] };
+      }
+      const validListings = doh.answers
+        .filter((a) => a.type === 1)
+        .map((a) => a.data)
+        .filter((code) => code.startsWith('127.') && !code.startsWith('127.255.255.'));
+      if (validListings.length === 0) {
+        return { ...item, status: 'unavailable', responseCodes: [] };
+      }
+      return { ...item, status: 'listed', responseCodes: validListings };
     })
   );
 
@@ -1440,9 +1556,9 @@ export async function lookupIpIntelligence(
   const encodedIp = encodeURIComponent(ip);
   const otxSection = ipVersion === 6 ? 'IPv6' : 'IPv4';
 
-  const shodanKey = process.env.SHODAN_API_KEY?.trim() || '';
-  const greynoiseKey = process.env.GREYNOISE_API_KEY?.trim() || '';
-  const otxKey = process.env.OTX_API_KEY?.trim() || '';
+  const shodanKey = getRuntimeEnv('SHODAN_API_KEY');
+  const greynoiseKey = getRuntimeEnv('GREYNOISE_API_KEY');
+  const otxKey = getRuntimeEnv('OTX_API_KEY');
 
   // Execute all allowlisted authoritative feeds & 11 TI engines concurrently
   const [
@@ -1588,7 +1704,7 @@ export async function lookupIpIntelligence(
     ),
     fetchWhoisComIp(ip),
     resolvedFromHostname ? fetchWhoisComDomain(resolvedFromHostname) : Promise.resolve(null),
-    dns.reverse(ip).catch(() => [] as string[]),
+    queryPtrRecords(ip, ipVersion),
     queryDnsbl(ip, ipVersion),
     checkLocalThreatFeeds(ip, ipVersion),
     queryAdditionalProviders(ip, ipVersion),

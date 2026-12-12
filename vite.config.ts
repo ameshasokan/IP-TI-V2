@@ -52,6 +52,8 @@ export default defineConfig(() => {
           '*.{pem,crt,key}',
           '**/server/**',
           '**/server.ts',
+          '**/worker.ts',
+          '**/wrangler.*',
           '**/package.json',
           '**/package-lock.json',
           '**/bun.lock*',

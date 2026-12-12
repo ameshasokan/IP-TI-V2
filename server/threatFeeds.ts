@@ -1,9 +1,10 @@
-import net from 'node:net';
 import { recordProviderCall } from './apiUsage.ts';
 
 const FEED_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FETCH_TIMEOUT_MS = 8000;
 const USER_AGENT = 'MY-TI-Workbench/1.0';
+const IPV4_REGEX =
+  /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 
 interface FeodoEntry {
   ip_address: string;
@@ -27,7 +28,7 @@ function parseCinsList(text: string): Set<string> {
   const set = new Set<string>();
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (line && net.isIPv4(line)) {
+    if (line && IPV4_REGEX.test(line)) {
       set.add(line);
     }
   }
