@@ -64,7 +64,7 @@ import { CountryFlag } from './components/CountryFlag';
 import { CompanyIcon } from './components/CompanyIcon';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { detectVisitorPublicIp } from './services/detectMyIp';
-import { auth, onAuthStateChanged, signInWithGooglePopup } from './firebase';
+import { auth, onAuthStateChanged } from './firebase';
 import {
   checkCurrentUserAdminAccess,
   DEFAULT_SITE_DESIGN,
@@ -74,6 +74,8 @@ import {
   fetchAdminWorkspace,
   fetchPublicSiteDesign,
   getAuthBearerHeaders,
+  logoutLocalAdmin,
+  type LocalAdminSession,
 } from './services/adminApi';
 
 const GeolocationPanel = lazy(() =>
@@ -322,8 +324,9 @@ export default function App() {
   const [batchRefreshMode, setBatchRefreshMode] = useState<boolean>(false);
   const [inspectedFromBatch, setInspectedFromBatch] = useState<boolean>(false);
 
-  // Admin, Firebase Auth, Site Design & SOC Policy State
+  // Admin, Firebase Auth, Local Auth, Site Design & SOC Policy State
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [localAdminUser, setLocalAdminUser] = useState<LocalAdminSession | null>(null);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [adminRole, setAdminRole] = useState<'owner' | 'analyst' | null>(null);
   const [siteDesign, setSiteDesign] = useState<SiteDesignConfig>(DEFAULT_SITE_DESIGN);
@@ -363,16 +366,18 @@ export default function App() {
       if (!active) return;
       setCurrentUser(user);
       if (!user) {
-        setIsAdmin(false);
-        setAdminRole(null);
-        setTeamPolicy(DEFAULT_TEAM_POLICY);
+        if (!localAdminUser) {
+          setIsAdmin(false);
+          setAdminRole(null);
+          setTeamPolicy(DEFAULT_TEAM_POLICY);
+        }
         return;
       }
       const access = await checkCurrentUserAdminAccess();
       if (!active) return;
-      setIsAdmin(access.isAdmin);
-      setAdminRole(access.role);
       if (access.isAdmin) {
+        setIsAdmin(true);
+        setAdminRole(access.role);
         try {
           const workspace = await fetchAdminWorkspace();
           if (active) {
@@ -382,7 +387,9 @@ export default function App() {
         } catch {
           // Keep active design/policy on transient issue
         }
-      } else {
+      } else if (!localAdminUser) {
+        setIsAdmin(false);
+        setAdminRole(null);
         setTeamPolicy(DEFAULT_TEAM_POLICY);
       }
     });
@@ -391,6 +398,36 @@ export default function App() {
       active = false;
       unsub();
     };
+  }, [localAdminUser]);
+
+  const handleLocalAdminSignedIn = useCallback(async (session: LocalAdminSession) => {
+    setLocalAdminUser(session);
+    setIsAdmin(true);
+    setAdminRole(session.role);
+    try {
+      const workspace = await fetchAdminWorkspace();
+      setTeamPolicy(workspace.policy);
+      setSiteDesign(workspace.design);
+    } catch {
+      // Keep current design/policy if workspace sync fails transiently
+    }
+  }, []);
+
+  const handleLocalAdminSignedOut = useCallback(async () => {
+    await logoutLocalAdmin();
+    setLocalAdminUser(null);
+    if (auth.currentUser) {
+      const access = await checkCurrentUserAdminAccess();
+      setIsAdmin(access.isAdmin);
+      setAdminRole(access.role);
+      if (!access.isAdmin) {
+        setTeamPolicy(DEFAULT_TEAM_POLICY);
+      }
+    } else {
+      setIsAdmin(false);
+      setAdminRole(null);
+      setTeamPolicy(DEFAULT_TEAM_POLICY);
+    }
   }, []);
 
   // Keep browser document title & description aligned with active branding
@@ -1065,18 +1102,10 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                if (!currentUser) {
-                  void signInWithGooglePopup().catch(() => {
-                    setActiveView('admin');
-                  });
-                } else {
-                  setActiveView('admin');
-                }
-              }}
+              onClick={() => setActiveView('admin')}
               title={
                 isAdmin
-                  ? `Signed in as Admin (${currentUser?.email ?? ''})`
+                  ? `Signed in as Admin (${localAdminUser?.username ?? currentUser?.email ?? ''})`
                   : currentUser
                   ? `Signed in as ${currentUser.email ?? currentUser.uid}`
                   : 'Admin Sign-In'
@@ -1092,7 +1121,7 @@ export default function App() {
               ) : (
                 <Lock className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>{isAdmin ? adminRole ?? 'Admin' : currentUser ? 'Account' : 'Admin'}</span>
+              <span>{isAdmin ? localAdminUser?.username ?? adminRole ?? 'Admin' : currentUser ? 'Account' : 'Admin'}</span>
             </button>
 
             <button
@@ -1638,6 +1667,9 @@ export default function App() {
                 >
                   <AdminConsolePanel
                     currentUser={currentUser}
+                    localAdminUser={localAdminUser}
+                    onLocalAdminSignedIn={handleLocalAdminSignedIn}
+                    onLocalAdminSignedOut={handleLocalAdminSignedOut}
                     isAdmin={isAdmin}
                     adminRole={adminRole}
                     siteDesign={siteDesign}

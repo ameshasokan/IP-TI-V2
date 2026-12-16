@@ -33,15 +33,20 @@ import {
   deleteCustomProviderViaServer,
   deleteIocRuleViaServer,
   fetchAdminWorkspace,
+  fetchLocalAuthStatus,
   flushServerLookupCache,
+  loginLocalAdmin,
   saveAdminUserViaServer,
   saveCustomFieldViaServer,
   saveCustomProviderViaServer,
   saveIocRuleViaServer,
   saveSiteDesignViaServer,
   saveTeamPolicyViaServer,
+  setupLocalAdmin,
   testCustomProviderEndpoint,
   updateAdminSecrets,
+  type LocalAdminSession,
+  type LocalAuthStatus,
 } from '../services/adminApi';
 import {
   appendAuditLog,
@@ -87,6 +92,9 @@ import {
 
 interface AdminConsolePanelProps {
   currentUser: User | null;
+  localAdminUser: LocalAdminSession | null;
+  onLocalAdminSignedIn: (session: LocalAdminSession) => void;
+  onLocalAdminSignedOut: () => Promise<void>;
   isAdmin: boolean;
   adminRole: 'owner' | 'analyst' | null;
   siteDesign: SiteDesignConfig;
@@ -99,6 +107,9 @@ type AdminSubTab = 'design' | 'apis' | 'fields' | 'soc' | 'team';
 
 export function AdminConsolePanel({
   currentUser,
+  localAdminUser,
+  onLocalAdminSignedIn,
+  onLocalAdminSignedOut,
   isAdmin,
   adminRole,
   siteDesign,
@@ -112,6 +123,10 @@ export function AdminConsolePanel({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedUid, setCopiedUid] = useState(false);
+  const [localAuthStatus, setLocalAuthStatus] = useState<LocalAuthStatus | null>(null);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
 
   const reportError = useCallback((err: unknown, fallback: string) => {
     if (isFirestorePermissionError(err)) {
@@ -220,8 +235,46 @@ export function AdminConsolePanel({
   useEffect(() => {
     if (isAdmin) {
       void loadAllAdminData();
+      return;
     }
+    let active = true;
+    void fetchLocalAuthStatus()
+      .then((status) => {
+        if (active) setLocalAuthStatus(status);
+      })
+      .catch(() => {
+        if (active) setLocalAuthStatus(null);
+      });
+    return () => {
+      active = false;
+    };
   }, [isAdmin, loadAllAdminData]);
+
+  const handleLocalAuthSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanedUser = loginUsername.trim();
+    if (!cleanedUser || !loginPassword) {
+      setErrorMsg('Enter both a username and password.');
+      return;
+    }
+    setAuthBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const session = localAuthStatus?.needsSetup
+        ? await setupLocalAdmin(cleanedUser, loginPassword)
+        : await loginLocalAdmin(cleanedUser, loginPassword);
+      setLoginPassword('');
+      setLocalAuthStatus((prev) =>
+        prev ? { ...prev, claimed: true, needsSetup: false } : { envConfigured: false, claimed: true, needsSetup: false }
+      );
+      onLocalAdminSignedIn(session);
+    } catch (err) {
+      reportError(err, 'Sign-in failed. Check your credentials and try again.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
 
   const handleSignIn = async () => {
     setAuthBusy(true);
@@ -232,6 +285,15 @@ export function AdminConsolePanel({
       reportError(err, 'Sign-in cancelled or failed.');
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleSignOutAll = async () => {
+    if (localAdminUser) {
+      await onLocalAdminSignedOut();
+    }
+    if (currentUser) {
+      await signOutFirebase();
     }
   };
 
@@ -634,29 +696,102 @@ export function AdminConsolePanel({
   }, [auditLogs, auditSearch]);
 
   // --- Gate when not authenticated or not admin ---
-  if (!currentUser || !isAdmin) {
+  if (!isAdmin || (!currentUser && !localAdminUser)) {
+    const isFirstRunSetup = localAuthStatus?.needsSetup === true;
     return (
-      <div className="rounded-xl border border-slate-200/90 dark:border-zinc-800/80 bg-white dark:bg-[#0A0A0C] p-6 sm:p-8 max-w-xl mx-auto text-center space-y-4">
-        <div className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-slate-100 dark:bg-zinc-900 text-slate-700 dark:text-zinc-200">
-          <Lock className="w-5 h-5" aria-hidden="true" />
+      <div className="rounded-xl border border-slate-200/90 dark:border-zinc-800/80 bg-white dark:bg-[#0A0A0C] p-6 sm:p-8 max-w-md mx-auto space-y-5">
+        <div className="text-center space-y-2">
+          <div className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-slate-100 dark:bg-zinc-900 text-slate-700 dark:text-zinc-200">
+            <Lock className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+              {isFirstRunSetup ? 'Set Up Admin Credentials' : 'Admin & SOC Console Sign-In'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
+              {isFirstRunSetup
+                ? 'First-run setup: choose your admin username and password (at least 8 characters). This setup locks automatically after creation.'
+                : 'Sign in with your username and password or an authorized Google account to manage API keys, branding, custom fields, watchlists, and team access.'}
+            </p>
+          </div>
         </div>
-        <div className="space-y-1.5">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
-            Zero-Trust Admin &amp; SOC Control Console
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
-            Sign in with an authorized, email-verified Google account to manage write-only API keys, site branding, custom fields, private IOC watchlists, and team RBAC.
-          </p>
+
+        <form onSubmit={handleLocalAuthSubmit} className="space-y-3 text-left">
+          <div className="space-y-1">
+            <label
+              htmlFor="admin-username"
+              className="block text-[11px] font-medium text-slate-600 dark:text-zinc-400"
+            >
+              Username
+            </label>
+            <input
+              id="admin-username"
+              type="text"
+              autoComplete="username"
+              value={loginUsername}
+              onChange={(e) => setLoginUsername(e.target.value)}
+              placeholder="Enter admin username"
+              required
+              className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507] text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="admin-password"
+              className="block text-[11px] font-medium text-slate-600 dark:text-zinc-400"
+            >
+              Password
+            </label>
+            <div className="relative">
+              <input
+                id="admin-password"
+                type={showLoginPassword ? 'text' : 'password'}
+                autoComplete={isFirstRunSetup ? 'new-password' : 'current-password'}
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder={isFirstRunSetup ? 'Create a password (min 8 chars)' : 'Enter password'}
+                minLength={isFirstRunSetup ? 8 : undefined}
+                required
+                className="w-full h-9 pl-3 pr-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507] text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+              />
+              <button
+                type="button"
+                onClick={() => setShowLoginPassword((prev) => !prev)}
+                aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
+              >
+                {showLoginPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={authBusy}
+            className="w-full inline-flex items-center justify-center gap-2 h-9 px-4 rounded-lg bg-slate-900 dark:bg-sky-600 text-white text-xs font-medium hover:bg-slate-800 dark:hover:bg-sky-500 disabled:opacity-60 cursor-pointer"
+          >
+            {authBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>{isFirstRunSetup ? 'Create Admin Account & Sign In' : 'Sign In'}</span>
+          </button>
+        </form>
+
+        <div className="flex items-center gap-2">
+          <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-800" />
+          <span className="text-[10px] uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+            or
+          </span>
+          <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-800" />
         </div>
 
         {currentUser ? (
           <div className="rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/[0.06] p-4 text-left space-y-2">
             <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-              Access Restricted — Account Not Authorized
+              Google Account Not Authorized
             </p>
             <p className="text-xs text-slate-700 dark:text-zinc-300">
               Signed in as <span className="font-mono">{currentUser.email}</span> (verified:{' '}
-              {currentUser.emailVerified ? 'yes' : 'no'}). Ask a workspace owner to add your UID below in{' '}
+              {currentUser.emailVerified ? 'yes' : 'no'}). Ask a workspace owner to add your UID in{' '}
               <strong>Team RBAC</strong>:
             </p>
             <div className="flex items-center gap-2">
@@ -686,19 +821,23 @@ export function AdminConsolePanel({
             type="button"
             onClick={handleSignIn}
             disabled={authBusy}
-            className="inline-flex items-center justify-center gap-2 h-10 px-5 rounded-lg bg-slate-900 dark:bg-sky-600 text-white text-xs font-medium hover:bg-slate-800 dark:hover:bg-sky-500 disabled:opacity-60 cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 h-9 px-4 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-zinc-800 disabled:opacity-60 cursor-pointer"
           >
-            {authBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+            {authBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             <span>Sign in with Google Admin Account</span>
           </button>
         )}
 
         {errorMsg && (
-          <p className="text-xs text-red-600 dark:text-red-400">{errorMsg}</p>
+          <p className="text-xs text-red-600 dark:text-red-400 text-center">{errorMsg}</p>
         )}
       </div>
     );
   }
+
+  const activeIdentityLabel = localAdminUser
+    ? localAdminUser.username
+    : currentUser?.email ?? 'Admin';
 
   return (
     <div className="space-y-4">
@@ -715,17 +854,21 @@ export function AdminConsolePanel({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
-            <span className="font-mono">{currentUser.email}</span>
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={handleCopyUid}
-              className="inline-flex items-center gap-1 font-mono text-[11px] hover:text-slate-900 dark:hover:text-zinc-200 cursor-pointer"
-              title="Copy your Firebase UID"
-            >
-              <span>UID: {currentUser.uid.slice(0, 10)}…</span>
-              {copiedUid ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-            </button>
+            <span className="font-mono">{activeIdentityLabel}</span>
+            {currentUser && !localAdminUser && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={handleCopyUid}
+                  className="inline-flex items-center gap-1 font-mono text-[11px] hover:text-slate-900 dark:hover:text-zinc-200 cursor-pointer"
+                  title="Copy your Firebase UID"
+                >
+                  <span>UID: {currentUser.uid.slice(0, 10)}…</span>
+                  {copiedUid ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                </button>
+              </>
+            )}
             {serverStatus && (
               <>
                 <span aria-hidden="true">·</span>
@@ -749,7 +892,7 @@ export function AdminConsolePanel({
           </button>
           <button
             type="button"
-            onClick={() => void signOutFirebase()}
+            onClick={() => void handleSignOutAll()}
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />

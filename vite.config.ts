@@ -60,6 +60,7 @@ export default defineConfig(() => {
         strict: true,
         allow: [
           path.resolve(import.meta.dirname, 'index.html'),
+          path.resolve(import.meta.dirname, 'firebase-applet-config.json'),
           path.resolve(import.meta.dirname, 'src'),
           path.resolve(import.meta.dirname, 'public'),
           path.resolve(import.meta.dirname, 'node_modules'),
@@ -78,7 +79,6 @@ export default defineConfig(() => {
           '**/tsconfig.json',
           '**/vite.config.*',
           '**/metadata.json',
-          '**/firebase-applet-config.json',
           '**/firestore.rules',
           '**/firebase-blueprint.json',
           '**/.git/**',

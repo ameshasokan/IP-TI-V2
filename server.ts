@@ -33,6 +33,14 @@ import {
 import { analyzeIocIndicator, lookupCveDetails } from './server/cveAndIocIntel.ts';
 import { verifyFirebaseAdminToken } from './server/firebaseAuth.ts';
 import {
+  authenticateLocalAdmin,
+  claimFirstRunLocalAdmin,
+  getLocalAuthStatus,
+  getLocalSessionInfo,
+  revokeLocalAdminToken,
+  verifyLocalAdminToken,
+} from './server/localAuth.ts';
+import {
   classifyReservedIp,
   clearLookupCache,
   getActiveCacheEntryCount,
@@ -40,6 +48,12 @@ import {
   lookupIpIntelligenceBatch,
 } from './server/ipIntelligence.ts';
 import type { CustomProviderRecord } from './src/types/admin.ts';
+
+async function verifyAdminRequestToken(authorizationHeader: string | null | undefined) {
+  const local = verifyLocalAdminToken(authorizationHeader);
+  if (local) return local;
+  return verifyFirebaseAdminToken(authorizationHeader);
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -273,6 +287,7 @@ async function startServer() {
   const usageRateLimit = createRateLimiter(60, 60_000);
   const usageProbeRateLimit = createRateLimiter(24, 60_000);
   const resetRateLimit = createRateLimiter(10, 60_000);
+  const authRateLimit = createRateLimiter(15, 60_000);
   const apiFallbackRateLimit = createRateLimiter(120, 60_000);
 
   app.set('trust proxy', 1);
@@ -326,7 +341,11 @@ async function startServer() {
 
   // Block sensitive repository files, server code, dotfiles, and cross-origin dev script inclusion
   app.use((req, res, next) => {
-    if (isBlockedDevOrSensitivePath(req.path)) {
+    const isDevFirebaseConfigImport =
+      !IS_PRODUCTION &&
+      req.path === '/firebase-applet-config.json' &&
+      'import' in req.query;
+    if (!isDevFirebaseConfigImport && isBlockedDevOrSensitivePath(req.path)) {
       return res.status(403).type('text/plain').send('Forbidden');
     }
 
@@ -381,6 +400,78 @@ async function startServer() {
   // Public site branding & layout configuration (non-sensitive only)
   app.get('/api/site-design', (_req, res) => {
     res.json(getPublicSiteDesign());
+  });
+
+  // Local username/password admin authentication routes (server-side scrypt + in-memory Bearer token)
+  app.get('/api/auth/local/status', (_req, res) => {
+    res.json(getLocalAuthStatus());
+  });
+
+  app.post('/api/auth/local/setup', (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site setup requests are not allowed.' });
+    }
+    const rate = authRateLimit(getClientRateKey(req));
+    applyRateHeaders(res, rate);
+    if (!rate.allowed) {
+      return res.status(429).json({ error: 'Too many setup attempts. Please wait a moment.' });
+    }
+    const body = (req.body ?? {}) as { username?: unknown; password?: unknown };
+    if (typeof body.username !== 'string' || typeof body.password !== 'string') {
+      return res.status(400).json({ error: 'Username and password are required.' });
+    }
+    try {
+      const session = claimFirstRunLocalAdmin(body.username, body.password);
+      recordServerAuditLog({
+        actorUid: `local-${session.username.replace(/[^a-zA-Z0-9_\-]/g, '_').toLowerCase()}`,
+        actorEmail: `${session.username.toLowerCase()}@local.admin`,
+        action: 'LOCAL_ADMIN_CLAIM',
+        targetType: 'auth',
+        targetId: 'local_admin',
+        summary: `Claimed first-run local admin account "${session.username}"`,
+      });
+      return res.json(session);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to configure admin account.';
+      const status = /already configured/i.test(msg) ? 409 : 400;
+      return res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/local/login', (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site sign-in requests are not allowed.' });
+    }
+    const rate = authRateLimit(getClientRateKey(req));
+    applyRateHeaders(res, rate);
+    if (!rate.allowed) {
+      return res.status(429).json({ error: 'Too many sign-in attempts. Please wait a moment.' });
+    }
+    const body = (req.body ?? {}) as { username?: unknown; password?: unknown };
+    if (typeof body.username !== 'string' || typeof body.password !== 'string') {
+      return res.status(400).json({ error: 'Username and password are required.' });
+    }
+    const session = authenticateLocalAdmin(body.username, body.password);
+    if (!session) {
+      return res.status(401).json({ error: 'Invalid username or password.' });
+    }
+    return res.json(session);
+  });
+
+  app.get('/api/auth/local/me', (req, res) => {
+    const info = getLocalSessionInfo(req.headers.authorization);
+    if (!info) {
+      return res.status(401).json({ error: 'Not authenticated.' });
+    }
+    return res.json(info);
+  });
+
+  app.post('/api/auth/local/logout', (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site sign-out requests are not allowed.' });
+    }
+    revokeLocalAdminToken(req.headers.authorization);
+    return res.json({ ok: true });
   });
 
   // Detect caller's public IP safely
@@ -448,7 +539,7 @@ async function startServer() {
     }
 
     try {
-      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+      const adminSession = await verifyAdminRequestToken(req.headers.authorization);
       const report = await lookupIpIntelligence(rawTarget, refresh, {
         isVerifiedAdmin: adminSession !== null,
       });
@@ -519,7 +610,7 @@ async function startServer() {
     }
 
     try {
-      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+      const adminSession = await verifyAdminRequestToken(req.headers.authorization);
       const batchResult = await lookupIpIntelligenceBatch(cleanedTargets, refresh, 4, {
         isVerifiedAdmin: adminSession !== null,
       });
@@ -569,7 +660,7 @@ async function startServer() {
       return res.status(400).json({ error: 'Provide a file hash (MD5/SHA1/SHA256), domain, or URL.' });
     }
     try {
-      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+      const adminSession = await verifyAdminRequestToken(req.headers.authorization);
       const report = await analyzeIocIndicator(indicator, adminSession !== null);
       return res.json(report);
     } catch (err) {
@@ -592,7 +683,7 @@ async function startServer() {
     }
 
     try {
-      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+      const adminSession = await verifyAdminRequestToken(req.headers.authorization);
       if (shouldProbe) {
         const probeRate = usageProbeRateLimit(clientKey);
         if (probeRate.allowed) {
@@ -619,7 +710,7 @@ async function startServer() {
       return res.status(429).json({ error: 'Too many reset requests. Try again shortly.' });
     }
     try {
-      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+      const adminSession = await verifyAdminRequestToken(req.headers.authorization);
       await resetUsageCounters();
       const snapshot = await getApiUsageSnapshot(
         getActiveCacheEntryCount(),
@@ -633,7 +724,7 @@ async function startServer() {
 
   // Strictly verified Admin Console API routes (zero plaintext secrets returned)
   app.get('/api/admin/status', async (req, res) => {
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -643,7 +734,7 @@ async function startServer() {
   });
 
   app.get('/api/admin/workspace', async (req, res) => {
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -656,7 +747,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -678,7 +769,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -700,7 +791,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -726,7 +817,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -747,7 +838,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -781,7 +872,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -802,7 +893,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -834,7 +925,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -855,7 +946,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -878,7 +969,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -901,7 +992,7 @@ async function startServer() {
   });
 
   app.get('/api/admin/cases', async (req, res) => {
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -914,7 +1005,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -941,7 +1032,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -962,7 +1053,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -1002,7 +1093,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -1030,7 +1121,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',
@@ -1063,7 +1154,7 @@ async function startServer() {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
     }
-    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    const adminSession = await verifyAdminRequestToken(req.headers.authorization);
     if (!adminSession) {
       return res.status(req.headers.authorization ? 403 : 401).json({
         error: 'Verified SOC Administrator authentication required.',

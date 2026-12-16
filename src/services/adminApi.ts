@@ -14,7 +14,33 @@ import type {
   TeamPolicyRecord,
 } from '../types/admin';
 
+export interface LocalAdminSession {
+  username: string;
+  role: 'owner';
+  expiresAt: string;
+}
+
+export interface LocalAuthStatus {
+  envConfigured: boolean;
+  claimed: boolean;
+  needsSetup: boolean;
+}
+
+// Held strictly in JS memory (never persisted to localStorage/sessionStorage)
+let inMemoryLocalAdminToken: string | null = null;
+
+export function setLocalAdminToken(token: string | null): void {
+  inMemoryLocalAdminToken = token;
+}
+
+export function hasLocalAdminToken(): boolean {
+  return inMemoryLocalAdminToken !== null;
+}
+
 export async function getAuthBearerHeaders(): Promise<Record<string, string>> {
+  if (inMemoryLocalAdminToken) {
+    return { Authorization: `Bearer ${inMemoryLocalAdminToken}` };
+  }
   const user = auth.currentUser;
   if (!user) return {};
   try {
@@ -22,6 +48,75 @@ export async function getAuthBearerHeaders(): Promise<Record<string, string>> {
     return token ? { Authorization: `Bearer ${token}` } : {};
   } catch {
     return {};
+  }
+}
+
+export async function fetchLocalAuthStatus(): Promise<LocalAuthStatus> {
+  const res = await fetch('/api/auth/local/status', {
+    headers: { Accept: 'application/json' },
+  });
+  return parseJsonSafe<LocalAuthStatus>(res);
+}
+
+export async function setupLocalAdmin(
+  username: string,
+  password: string
+): Promise<LocalAdminSession> {
+  const res = await fetch('/api/auth/local/setup', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-Requested-With': 'MY-TI-Admin',
+    },
+    body: JSON.stringify({ username, password }),
+  });
+  const data = await parseJsonSafe<LocalAdminSession & { token: string }>(res);
+  inMemoryLocalAdminToken = data.token;
+  return {
+    username: data.username,
+    role: data.role,
+    expiresAt: data.expiresAt,
+  };
+}
+
+export async function loginLocalAdmin(
+  username: string,
+  password: string
+): Promise<LocalAdminSession> {
+  const res = await fetch('/api/auth/local/login', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-Requested-With': 'MY-TI-Admin',
+    },
+    body: JSON.stringify({ username, password }),
+  });
+  const data = await parseJsonSafe<LocalAdminSession & { token: string }>(res);
+  inMemoryLocalAdminToken = data.token;
+  return {
+    username: data.username,
+    role: data.role,
+    expiresAt: data.expiresAt,
+  };
+}
+
+export async function logoutLocalAdmin(): Promise<void> {
+  const token = inMemoryLocalAdminToken;
+  inMemoryLocalAdminToken = null;
+  if (!token) return;
+  try {
+    await fetch('/api/auth/local/logout', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': 'MY-TI-Admin',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } catch {
+    // Ignore network errors during logout cleanup
   }
 }
 
