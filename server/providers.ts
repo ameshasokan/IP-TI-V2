@@ -417,7 +417,7 @@ export async function queryAdditionalProviders(
       verdict:
         abuseConfidenceScore >= 50
           ? 'malicious'
-          : abuseConfidenceScore >= 15 || abuseReports > 0
+          : abuseConfidenceScore >= 15 || (abuseConfidenceScore > 0 && abuseReports > 0)
           ? 'suspicious'
           : d.isWhitelisted
           ? 'benign'

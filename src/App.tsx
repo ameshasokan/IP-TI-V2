@@ -1726,17 +1726,17 @@ export default function App() {
 
               {/* Populated Investigation Report */}
               {!loading && report && verdictVisual && (
-                <div className="space-y-5 pb-10">
+                <div className="space-y-6 pb-12">
                   {/* Investigation Hero Summary & 4-Column Interactive KPI Strip */}
                   <section
                     aria-label="Investigation summary"
-                    className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] overflow-hidden"
+                    className="border border-slate-200/85 dark:border-zinc-800/80 rounded-2xl bg-white dark:bg-[#0B0C0F] overflow-hidden"
                   >
-                    <div className="px-4 py-4 sm:px-6 sm:py-5 space-y-3.5">
-                      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                        <div className="min-w-0 space-y-1.5">
-                          <div className="flex items-center gap-2.5 flex-wrap">
-                            <h1 className="text-2xl sm:text-[26px] font-bold font-mono tracking-tight text-slate-900 dark:text-zinc-50 break-all">
+                    <div className="px-5 py-5 sm:px-7 sm:py-6 space-y-5">
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                        <div className="min-w-0 space-y-2">
+                          <div className="flex items-baseline gap-2.5 flex-wrap">
+                            <h1 className="text-2xl sm:text-[32px] font-bold font-mono tracking-tight text-slate-950 dark:text-white leading-none break-all tabular-nums">
                               {report.ip}
                             </h1>
                             <button
@@ -1744,7 +1744,7 @@ export default function App() {
                               onClick={handleCopyIp}
                               aria-label="Copy IP address"
                               title="Copy IP address"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:text-zinc-500 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-400 hover:text-slate-800 dark:text-zinc-500 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800/70 transition-colors cursor-pointer self-center"
                             >
                               {copiedIp ? (
                                 <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -1762,34 +1762,10 @@ export default function App() {
                           </div>
 
                           {/* Clean unboxed metadata row */}
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-zinc-400">
-                            {report.privacy.isAnycast && (
-                              <>
-                                <span className="text-slate-700 dark:text-zinc-200 font-medium">
-                                  Anycast
-                                </span>
-                                <span aria-hidden="true">·</span>
-                              </>
-                            )}
-                            {report.network.ptrRecords[0] && (
-                              <>
-                                <span className="font-mono text-slate-700 dark:text-zinc-300">
-                                  {report.network.ptrRecords[0]}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                              </>
-                            )}
-                            {report.network.asn && (
-                              <>
-                                <span className="font-mono text-slate-700 dark:text-zinc-300">
-                                  {report.network.asn}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                              </>
-                            )}
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-slate-500 dark:text-zinc-400">
                             {(report.network.org || report.network.isp) && (
                               <>
-                                <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-zinc-200 min-w-0">
+                                <span className="inline-flex items-center gap-1.5 text-slate-800 dark:text-zinc-200 font-medium min-w-0">
                                   <CompanyIcon
                                     name={report.network.org ?? report.network.isp}
                                     domain={report.network.domain}
@@ -1799,17 +1775,41 @@ export default function App() {
                                     {report.network.org ?? report.network.isp}
                                   </span>
                                 </span>
-                                <span aria-hidden="true">·</span>
+                                <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">·</span>
                               </>
                             )}
-                            <span className="font-mono">
+                            {report.network.asn && (
+                              <>
+                                <span className="font-mono text-slate-700 dark:text-zinc-300">
+                                  {report.network.asn}
+                                </span>
+                                <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">·</span>
+                              </>
+                            )}
+                            {report.privacy.isAnycast && (
+                              <>
+                                <span className="text-slate-700 dark:text-zinc-300 font-medium">
+                                  Anycast
+                                </span>
+                                <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">·</span>
+                              </>
+                            )}
+                            {report.network.ptrRecords[0] && (
+                              <>
+                                <span className="font-mono text-slate-600 dark:text-zinc-300 truncate max-w-[260px]">
+                                  {report.network.ptrRecords[0]}
+                                </span>
+                                <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">·</span>
+                              </>
+                            )}
+                            <span className="font-mono text-xs tabular-nums">
                               {formatDateTimeUtc(report.queriedAt)}
-                              {report.cached ? ' (cached)' : ''}
+                              {report.cached ? ' · cached' : ''}
                             </span>
                             {siteDesign.showTelemetryRibbon && totalSourcesCount > 0 && (
                               <>
-                                <span aria-hidden="true">·</span>
-                                <span className="font-mono tabular-nums">
+                                <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">·</span>
+                                <span className="font-mono text-xs tabular-nums">
                                   {liveSourcesCount}/{totalSourcesCount} sources live
                                 </span>
                               </>
@@ -1817,37 +1817,38 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* Semantic Verdict & Inline Risk Meter */}
+                        {/* Semantic Verdict & Risk Meter (single-elevation tinted surface) */}
                         <div
-                          className={`shrink-0 px-3.5 py-2.5 rounded-lg border lg:min-w-[280px] lg:max-w-md ${verdictVisual.surfaceClass}`}
+                          className={`shrink-0 px-4 py-3.5 rounded-xl border lg:min-w-[300px] lg:max-w-[390px] ${verdictVisual.surfaceClass}`}
                         >
-                          <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center justify-between gap-4">
                             <div
-                              className={`inline-flex items-center gap-1.5 text-sm font-semibold ${verdictVisual.textClass}`}
+                              className={`inline-flex items-center gap-2 text-sm font-semibold tracking-tight ${verdictVisual.textClass}`}
                             >
                               <verdictVisual.Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                               <span>{report.verdict.label}</span>
                             </div>
                             {heroRiskScore !== null && (
                               <span
-                                className={`font-mono text-xs font-bold tabular-nums shrink-0 ${heroRiskTextTone}`}
+                                className={`font-mono text-sm font-bold tabular-nums shrink-0 ${heroRiskTextTone}`}
                               >
-                                Risk {heroRiskScore}/100
+                                {heroRiskScore}
+                                <span className="text-[11px] font-normal opacity-70">/100</span>
                               </span>
                             )}
                           </div>
                           {heroRiskScore !== null && (
                             <div
-                              className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-zinc-900/90 overflow-hidden"
+                              className="mt-2 h-1.5 w-full rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden"
                               aria-hidden="true"
                             >
                               <div
-                                className={`h-full rounded-full ${heroRiskBarTone}`}
+                                className={`h-full rounded-full transition-all duration-300 ${heroRiskBarTone}`}
                                 style={{ width: `${Math.max(3, Math.min(100, heroRiskScore))}%` }}
                               />
                             </div>
                           )}
-                          <p className="text-xs text-slate-600 dark:text-zinc-300 mt-1.5 leading-relaxed">
+                          <p className="text-xs text-slate-700 dark:text-zinc-300 mt-2 leading-relaxed">
                             {report.verdict.summary}
                           </p>
                         </div>
@@ -1855,15 +1856,15 @@ export default function App() {
 
                       {/* Evidence Breakdown */}
                       {report.verdict.reasons.length > 0 && (
-                        <div className="pt-3 border-t border-slate-100 dark:border-zinc-800/70">
-                          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-xs text-slate-600 dark:text-zinc-300">
+                        <div className="pt-4 border-t border-slate-100 dark:border-zinc-800/70">
+                          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 text-xs text-slate-600 dark:text-zinc-300">
                             {report.verdict.reasons.map((reason) => (
-                              <li key={reason} className="flex items-start gap-1.5">
+                              <li key={reason} className="flex items-start gap-2">
                                 <span
-                                  className="text-slate-400 dark:text-zinc-600 select-none mt-0.5"
+                                  className="text-slate-400 dark:text-zinc-600 select-none mt-px"
                                   aria-hidden="true"
                                 >
-                                  ·
+                                  —
                                 </span>
                                 <span className="leading-snug">{reason}</span>
                               </li>
@@ -1874,30 +1875,30 @@ export default function App() {
                     </div>
 
                     {/* 4-Column Full-Width Interactive Key Findings Strip */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-px border-t border-slate-200/90 dark:border-zinc-800/80 bg-slate-200/90 dark:bg-zinc-800/80">
+                    <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-zinc-800/80 border-t border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/70 dark:bg-[#08090C]">
                       <button
                         type="button"
                         onClick={() => {
                           setActiveView('privacy');
                           setDisplayMode('structured');
                         }}
-                        className="group px-3.5 py-3 sm:px-5 sm:py-3.5 text-left bg-slate-50 dark:bg-[#060608] hover:bg-slate-100/90 dark:hover:bg-zinc-900/70 transition-colors cursor-pointer"
+                        className="group px-5 py-4 text-left hover:bg-slate-100/80 dark:hover:bg-zinc-900/60 transition-colors cursor-pointer"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                          <p className="text-[11.5px] font-medium text-slate-500 dark:text-zinc-400">
                             Privacy &amp; VPN
                           </p>
                           <ArrowUpRight
-                            className="w-3.5 h-3.5 text-slate-400 dark:text-zinc-500 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
+                            className="w-3.5 h-3.5 text-slate-400 dark:text-zinc-500 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
                             aria-hidden="true"
                           />
                         </div>
-                        <p className="mt-1 text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                        <p className="mt-1.5 text-base font-semibold tracking-tight text-slate-900 dark:text-zinc-100 truncate">
                           {privacySummaryLabel}
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
-                          VPN: {report.privacy.isVpn ? 'Yes' : 'No'} · Proxy:{' '}
-                          {report.privacy.isProxy ? 'Yes' : 'No'} · Tor:{' '}
+                        <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 truncate mt-0.5 tabular-nums">
+                          VPN {report.privacy.isVpn ? 'Yes' : 'No'} · Proxy{' '}
+                          {report.privacy.isProxy ? 'Yes' : 'No'} · Tor{' '}
                           {report.privacy.isTor ? 'Yes' : 'No'}
                         </p>
                       </button>
@@ -1908,23 +1909,23 @@ export default function App() {
                           setActiveView('privacy');
                           setDisplayMode('structured');
                         }}
-                        className="group px-3.5 py-3 sm:px-5 sm:py-3.5 text-left bg-slate-50 dark:bg-[#060608] hover:bg-slate-100/90 dark:hover:bg-zinc-900/70 transition-colors cursor-pointer"
+                        className="group px-5 py-4 text-left hover:bg-slate-100/80 dark:hover:bg-zinc-900/60 transition-colors cursor-pointer"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                          <p className="text-[11.5px] font-medium text-slate-500 dark:text-zinc-400">
                             Reputation Risk
                           </p>
                           <ArrowUpRight
-                            className="w-3.5 h-3.5 text-slate-400 dark:text-zinc-500 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
+                            className="w-3.5 h-3.5 text-slate-400 dark:text-zinc-500 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
                             aria-hidden="true"
                           />
                         </div>
-                        <p className="mt-1 text-sm sm:text-base font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
+                        <p className="mt-1.5 text-base font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
                           {report.reputation.riskScore !== null
                             ? `${report.reputation.riskScore} / 100`
                             : report.verdict.label}
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
+                        <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 truncate mt-0.5 tabular-nums">
                           {activeEnginesCount} live engine{activeEnginesCount === 1 ? '' : 's'} ·{' '}
                           {flaggedEnginesCount} flagged
                         </p>
@@ -1936,18 +1937,18 @@ export default function App() {
                           setActiveView('ports');
                           setDisplayMode('structured');
                         }}
-                        className="group px-3.5 py-3 sm:px-5 sm:py-3.5 text-left bg-slate-50 dark:bg-[#060608] hover:bg-slate-100/90 dark:hover:bg-zinc-900/70 transition-colors cursor-pointer"
+                        className="group px-5 py-4 text-left hover:bg-slate-100/80 dark:hover:bg-zinc-900/60 transition-colors cursor-pointer"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                          <p className="text-[11.5px] font-medium text-slate-500 dark:text-zinc-400">
                             Open Ports &amp; CVEs
                           </p>
                           <ArrowUpRight
-                            className="w-3.5 h-3.5 text-slate-400 dark:text-zinc-500 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
+                            className="w-3.5 h-3.5 text-slate-400 dark:text-zinc-500 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
                             aria-hidden="true"
                           />
                         </div>
-                        <p className="mt-1 text-sm sm:text-base font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
+                        <p className="mt-1.5 text-base font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
                           {report.openPorts.length}{' '}
                           <span className="text-xs font-sans font-normal text-slate-500 dark:text-zinc-400">
                             ports
@@ -1957,7 +1958,7 @@ export default function App() {
                             CVEs
                           </span>
                         </p>
-                        <p className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 truncate mt-0.5">
+                        <p className="text-[11.5px] font-mono text-slate-500 dark:text-zinc-400 truncate mt-0.5 tabular-nums">
                           {report.openPorts.length > 0
                             ? report.openPorts
                                 .slice(0, 6)
@@ -1973,18 +1974,18 @@ export default function App() {
                           setActiveView('geolocation');
                           setDisplayMode('structured');
                         }}
-                        className="group px-3.5 py-3 sm:px-5 sm:py-3.5 text-left bg-slate-50 dark:bg-[#060608] hover:bg-slate-100/90 dark:hover:bg-zinc-900/70 transition-colors cursor-pointer"
+                        className="group px-5 py-4 text-left hover:bg-slate-100/80 dark:hover:bg-zinc-900/60 transition-colors cursor-pointer"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                          <p className="text-[11.5px] font-medium text-slate-500 dark:text-zinc-400">
                             Geolocation
                           </p>
                           <ArrowUpRight
-                            className="w-3.5 h-3.5 text-slate-400 dark:text-zinc-500 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
+                            className="w-3.5 h-3.5 text-slate-400 dark:text-zinc-500 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0"
                             aria-hidden="true"
                           />
                         </div>
-                        <p className="mt-1 flex items-center gap-1.5 text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100 min-w-0">
+                        <p className="mt-1.5 flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-zinc-100 min-w-0">
                           {report.geolocation.countryCode && (
                             <CountryFlag
                               countryCode={report.geolocation.countryCode}
@@ -1997,7 +1998,7 @@ export default function App() {
                               .join(', ') || (report.isPrivateOrReserved ? 'Local Range' : 'Unknown')}
                           </span>
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
+                        <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
                           {report.geolocation.region
                             ? `${report.geolocation.region}${report.geolocation.country ? `, ${report.geolocation.country}` : ''}`
                             : report.reservedRange || 'Location unavailable'}
@@ -2013,7 +2014,7 @@ export default function App() {
                   >
                     <Suspense
                       fallback={
-                        <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] p-6 space-y-3">
+                        <div className="border border-slate-200/85 dark:border-zinc-800/80 rounded-2xl bg-white dark:bg-[#0B0C0F] p-6 space-y-3">
                           <div className="h-4 w-44 rounded bg-slate-200 dark:bg-zinc-900 animate-pulse" />
                           <div className="h-40 w-full rounded-lg bg-slate-100 dark:bg-zinc-900 animate-pulse" />
                         </div>

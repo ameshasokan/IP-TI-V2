@@ -1367,6 +1367,15 @@ function buildVerdict(params: {
     };
   }
 
+  if (hasCleanTrustedProfile && !params.privacy.isVpn && !params.privacy.isTor) {
+    return {
+      level: 'benign_service',
+      label: 'Verified Infrastructure',
+      summary: 'Associated with recognized public infrastructure with clean reputation telemetry.',
+      reasons: reasons.length > 0 ? reasons : ['Clean reputation across queried threat intelligence engines'],
+    };
+  }
+
   if (params.privacy.isVpn || params.privacy.isTor || params.privacy.isProxy) {
     return {
       level: 'anonymizer',
@@ -1379,15 +1388,6 @@ function buildVerdict(params: {
         ? `Traffic originates from ${params.privacy.vpnOperator.name} anonymizing infrastructure.`
         : 'IP belongs to a detected VPN, Tor, or proxy anonymization network.',
       reasons,
-    };
-  }
-
-  if (hasCleanTrustedProfile) {
-    return {
-      level: 'benign_service',
-      label: 'Verified Infrastructure',
-      summary: 'Associated with recognized public infrastructure with clean reputation telemetry.',
-      reasons: reasons.length > 0 ? reasons : ['Clean reputation across queried threat intelligence engines'],
     };
   }
 
@@ -1680,6 +1680,7 @@ export async function lookupIpIntelligence(
       continentCode?: string;
       country?: string;
       countryCode?: string;
+      region?: string;
       regionName?: string;
       city?: string;
       zip?: string;
@@ -1697,7 +1698,7 @@ export async function lookupIpIntelligence(
       hosting?: boolean;
     }>(
       'ipapi',
-      `http://ip-api.com/json/${encodedIp}?fields=status,continent,continentCode,country,countryCode,regionName,city,zip,lat,lon,timezone,currency,isp,org,as,asname,reverse,mobile,proxy,hosting`
+      `http://ip-api.com/json/${encodedIp}?fields=status,continent,continentCode,country,countryCode,region,regionName,city,zip,lat,lon,timezone,currency,isp,org,as,asname,reverse,mobile,proxy,hosting`
     ),
     fetchJsonSafe<Record<string, unknown>>('ipwhois', `https://ipwho.is/${encodedIp}`),
     ipVersion === 4
@@ -1800,66 +1801,174 @@ export async function lookupIpIntelligence(
   const iiCoords = parseLocCoords(ii?.loc);
   const pcCurrency = (pcRaw?.currency as Record<string, unknown> | undefined) ?? {};
 
+  // 1. Merge Geolocation coherently so region/regionCode/postal/timezone never mix across conflicting providers
+  const normLoc = (v: unknown): string =>
+    typeof v === 'string' ? v.trim().toLowerCase() : '';
+
+  const geoCandidates = [
+    {
+      country: typeof ii?.country === 'string' && ii.country.length > 2 ? ii.country : null,
+      countryCode: ii?.country ?? null,
+      region: ii?.region ?? null,
+      regionCode: null as string | null,
+      city: ii?.city ?? null,
+      postal: ii?.postal ?? null,
+      latitude: iiCoords.lat,
+      longitude: iiCoords.lon,
+      timezoneId: ii?.timezone ?? null,
+      timezoneAbbr: null as string | null,
+      timezoneUtcOffset: null as string | null,
+      continent: null as string | null,
+      continentCode: null as string | null,
+    },
+    {
+      country: typeof pcRaw?.country === 'string' ? pcRaw.country : null,
+      countryCode: typeof pcRaw?.isocode === 'string' ? pcRaw.isocode : null,
+      region: typeof pcRaw?.region === 'string' ? pcRaw.region : null,
+      regionCode: typeof pcRaw?.regioncode === 'string' ? pcRaw.regioncode : null,
+      city: typeof pcRaw?.city === 'string' ? pcRaw.city : null,
+      postal: typeof pcRaw?.postcode === 'string' ? pcRaw.postcode : null,
+      latitude: typeof pcRaw?.latitude === 'number' ? pcRaw.latitude : null,
+      longitude: typeof pcRaw?.longitude === 'number' ? pcRaw.longitude : null,
+      timezoneId: typeof pcRaw?.timezone === 'string' ? pcRaw.timezone : null,
+      timezoneAbbr: null as string | null,
+      timezoneUtcOffset: null as string | null,
+      continent: typeof pcRaw?.continent === 'string' ? pcRaw.continent : null,
+      continentCode: typeof pcRaw?.continentcode === 'string' ? pcRaw.continentcode : null,
+    },
+    {
+      country: ia?.country ?? null,
+      countryCode: ia?.countryCode ?? null,
+      region: ia?.regionName ?? null,
+      regionCode: ia?.region ?? null,
+      city: ia?.city ?? null,
+      postal: ia?.zip || null,
+      latitude: typeof ia?.lat === 'number' ? ia.lat : null,
+      longitude: typeof ia?.lon === 'number' ? ia.lon : null,
+      timezoneId: ia?.timezone ?? null,
+      timezoneAbbr: null as string | null,
+      timezoneUtcOffset: null as string | null,
+      continent: ia?.continent ?? null,
+      continentCode: ia?.continentCode ?? null,
+    },
+    {
+      country: typeof iw?.country === 'string' ? iw.country : null,
+      countryCode: typeof iw?.country_code === 'string' ? iw.country_code : null,
+      region: typeof iw?.region === 'string' ? iw.region : null,
+      regionCode: typeof iw?.region_code === 'string' ? iw.region_code : null,
+      city: typeof iw?.city === 'string' ? iw.city : null,
+      postal: typeof iw?.postal === 'string' && iw.postal ? iw.postal : null,
+      latitude: typeof iw?.latitude === 'number' ? iw.latitude : null,
+      longitude: typeof iw?.longitude === 'number' ? iw.longitude : null,
+      timezoneId: typeof iwTz?.id === 'string' ? iwTz.id : null,
+      timezoneAbbr: typeof iwTz?.abbr === 'string' ? iwTz.abbr : null,
+      timezoneUtcOffset: typeof iwTz?.utc === 'string' ? iwTz.utc : null,
+      continent: typeof iw?.continent === 'string' ? iw.continent : null,
+      continentCode: typeof iw?.continent_code === 'string' ? iw.continent_code : null,
+    },
+  ];
+
+  const primaryGeo =
+    geoCandidates.find((c) => c.city && c.region && c.countryCode) ??
+    geoCandidates.find((c) => c.countryCode) ??
+    geoCandidates[0];
+
+  const finalCountryCode =
+    primaryGeo.countryCode ??
+    geoCandidates.find((c) => c.countryCode)?.countryCode ??
+    null;
+  const sameCountry = (c: (typeof geoCandidates)[number]) =>
+    !finalCountryCode || !c.countryCode || normLoc(c.countryCode) === normLoc(finalCountryCode);
+  const finalRegion =
+    primaryGeo.region ??
+    geoCandidates.find((c) => sameCountry(c) && c.region)?.region ??
+    null;
+  const sameRegion = (c: (typeof geoCandidates)[number]) =>
+    sameCountry(c) &&
+    (!finalRegion || !c.region || normLoc(c.region) === normLoc(finalRegion));
+  const finalCity =
+    primaryGeo.city ??
+    geoCandidates.find((c) => sameRegion(c) && c.city)?.city ??
+    null;
+  const sameCity = (c: (typeof geoCandidates)[number]) =>
+    sameRegion(c) &&
+    (!finalCity || !c.city || normLoc(c.city) === normLoc(finalCity));
+  const finalTimezoneId =
+    primaryGeo.timezoneId ??
+    geoCandidates.find((c) => sameCountry(c) && c.timezoneId)?.timezoneId ??
+    null;
+
+  const matchedTzAbbr =
+    geoCandidates.find(
+      (c) => c.timezoneAbbr && (!finalTimezoneId || !c.timezoneId || normLoc(c.timezoneId) === normLoc(finalTimezoneId))
+    )?.timezoneAbbr ?? null;
+  const matchedTzOffset =
+    geoCandidates.find(
+      (c) => c.timezoneUtcOffset && (!finalTimezoneId || !c.timezoneId || normLoc(c.timezoneId) === normLoc(finalTimezoneId))
+    )?.timezoneUtcOffset ?? null;
+
+  let computedTzAbbr = matchedTzAbbr;
+  let computedTzOffset = matchedTzOffset;
+  if (finalTimezoneId && (!computedTzAbbr || !computedTzOffset)) {
+    try {
+      const now = new Date();
+      if (!computedTzAbbr) {
+        const abbrPart = new Intl.DateTimeFormat('en-US', {
+          timeZone: finalTimezoneId,
+          timeZoneName: 'short',
+        })
+          .formatToParts(now)
+          .find((p) => p.type === 'timeZoneName')?.value;
+        if (abbrPart) computedTzAbbr = abbrPart;
+      }
+      if (!computedTzOffset) {
+        const offsetPart = new Intl.DateTimeFormat('en-US', {
+          timeZone: finalTimezoneId,
+          timeZoneName: 'shortOffset',
+        })
+          .formatToParts(now)
+          .find((p) => p.type === 'timeZoneName')?.value;
+        if (offsetPart) {
+          computedTzOffset = offsetPart.replace(/^GMT/i, '') || '+00:00';
+        }
+      }
+    } catch {
+      // Ignore invalid IANA timezone identifiers
+    }
+  }
+
   const geolocation: GeolocationInfo = {
-    continent:
-      (typeof pcRaw?.continent === 'string' ? pcRaw.continent : null) ??
-      ia?.continent ??
-      (typeof iw?.continent === 'string' ? iw.continent : null),
-    continentCode:
-      (typeof pcRaw?.continentcode === 'string' ? pcRaw.continentcode : null) ??
-      ia?.continentCode ??
-      (typeof iw?.continent_code === 'string' ? iw.continent_code : null),
-    country:
-      (typeof pcRaw?.country === 'string' ? pcRaw.country : null) ??
-      ia?.country ??
-      (typeof iw?.country === 'string' ? iw.country : null) ??
-      ii?.country ??
-      null,
-    countryCode:
-      ii?.country ??
-      (typeof pcRaw?.isocode === 'string' ? pcRaw.isocode : null) ??
-      ia?.countryCode ??
-      (typeof iw?.country_code === 'string' ? iw.country_code : null),
-    region:
-      ii?.region ??
-      (typeof pcRaw?.region === 'string' ? pcRaw.region : null) ??
-      ia?.regionName ??
-      (typeof iw?.region === 'string' ? iw.region : null),
+    continent: geoCandidates.find((c) => sameCountry(c) && c.continent)?.continent ?? null,
+    continentCode: geoCandidates.find((c) => sameCountry(c) && c.continentCode)?.continentCode ?? null,
+    country: geoCandidates.find((c) => sameCountry(c) && c.country)?.country ?? null,
+    countryCode: finalCountryCode,
+    region: finalRegion,
     regionCode:
-      (typeof pcRaw?.regioncode === 'string' ? pcRaw.regioncode : null) ??
-      (typeof iw?.region_code === 'string' ? iw.region_code : null),
-    city:
-      ii?.city ??
-      (typeof pcRaw?.city === 'string' ? pcRaw.city : null) ??
-      ia?.city ??
-      (typeof iw?.city === 'string' ? iw.city : null),
+      primaryGeo.regionCode ??
+      geoCandidates.find((c) => sameRegion(c) && c.regionCode && c.region && normLoc(c.region) === normLoc(finalRegion))?.regionCode ??
+      null,
+    city: finalCity,
     postal:
-      ii?.postal ??
-      (typeof pcRaw?.postcode === 'string' ? pcRaw.postcode : null) ??
-      (ia?.zip || null) ??
-      (typeof iw?.postal === 'string' && iw.postal ? iw.postal : null),
+      primaryGeo.postal ??
+      geoCandidates.find((c) => sameCity(c) && c.postal)?.postal ??
+      null,
     latitude:
-      iiCoords.lat ??
-      (typeof pcRaw?.latitude === 'number' ? pcRaw.latitude : null) ??
-      (typeof ia?.lat === 'number' ? ia.lat : null) ??
-      (typeof iw?.latitude === 'number' ? iw.latitude : null),
+      primaryGeo.latitude ??
+      geoCandidates.find((c) => sameCity(c) && typeof c.latitude === 'number')?.latitude ??
+      null,
     longitude:
-      iiCoords.lon ??
-      (typeof pcRaw?.longitude === 'number' ? pcRaw.longitude : null) ??
-      (typeof ia?.lon === 'number' ? ia.lon : null) ??
-      (typeof iw?.longitude === 'number' ? iw.longitude : null),
-    isEu: typeof iw?.is_eu === 'boolean' ? iw.is_eu : null,
-    callingCode: typeof iw?.calling_code === 'string' ? iw.calling_code : null,
+      primaryGeo.longitude ??
+      geoCandidates.find((c) => sameCity(c) && typeof c.longitude === 'number')?.longitude ??
+      null,
+    isEu: typeof iw?.is_eu === 'boolean' && sameCountry(geoCandidates[3]) ? iw.is_eu : null,
+    callingCode: typeof iw?.calling_code === 'string' && sameCountry(geoCandidates[3]) ? iw.calling_code : null,
     currencyCode:
-      (typeof pcCurrency.code === 'string' ? pcCurrency.code : null) ?? ia?.currency ?? null,
-    currencyName: typeof pcCurrency.name === 'string' ? pcCurrency.name : null,
-    timezoneId:
-      ii?.timezone ??
-      (typeof pcRaw?.timezone === 'string' ? pcRaw.timezone : null) ??
-      ia?.timezone ??
-      (typeof iwTz?.id === 'string' ? iwTz.id : null),
-    timezoneAbbr: typeof iwTz?.abbr === 'string' ? iwTz.abbr : null,
-    timezoneUtcOffset: typeof iwTz?.utc === 'string' ? iwTz.utc : null,
+      (typeof pcCurrency.code === 'string' && sameCountry(geoCandidates[1]) ? pcCurrency.code : null) ??
+      (sameCountry(geoCandidates[2]) ? ia?.currency ?? null : null),
+    currencyName: typeof pcCurrency.name === 'string' && sameCountry(geoCandidates[1]) ? pcCurrency.name : null,
+    timezoneId: finalTimezoneId,
+    timezoneAbbr: computedTzAbbr,
+    timezoneUtcOffset: computedTzOffset,
   };
 
   // 2. Merge Open Ports, CPEs, CVEs across Shodan InternetDB + Full Shodan + Censys + Criminal IP
@@ -2011,18 +2120,18 @@ export async function lookupIpIntelligence(
     asn: rawAsn,
     asName: ia?.asname ?? null,
     org:
-      (typeof pcRaw?.organisation === 'string' ? pcRaw.organisation : null) ??
-      ia?.org ??
       iiOrg.orgName ??
+      ia?.org ??
       (typeof iwConn.org === 'string' && iwConn.org ? iwConn.org : null) ??
       rdapInfo.org ??
+      (typeof pcRaw?.organisation === 'string' ? pcRaw.organisation : null) ??
       whoisComIpRes.org ??
       rdapInfo.name,
     isp:
-      (typeof pcRaw?.provider === 'string' ? pcRaw.provider : null) ??
+      iiOrg.orgName ??
       ia?.isp ??
       (typeof iwConn.isp === 'string' && iwConn.isp ? iwConn.isp : null) ??
-      iiOrg.orgName,
+      (typeof pcRaw?.provider === 'string' ? pcRaw.provider : null),
     domain: typeof iwConn.domain === 'string' && iwConn.domain ? iwConn.domain : null,
     announcedPrefix:
       ripePrefix ??
@@ -2143,6 +2252,27 @@ export async function lookupIpIntelligence(
     /whitelist|akamai|cloudflare|google|rfc|false/i.test(`${v.source} ${v.name} ${v.message}`)
   );
 
+  // Reconcile lone heuristic proxy flags on verified, clean Anycast public infrastructure (e.g., 8.8.8.8, 1.1.1.1)
+  if (
+    privacy.isProxy &&
+    privacy.isAnycast &&
+    !privacy.isTor &&
+    !privacy.isVpn &&
+    !privacy.vpnOperator &&
+    !torDnsblHit &&
+    !lowerShodanTags.includes('proxy') &&
+    (greynoise.riot || greynoise.classification === 'benign' || otxValidatedBenign) &&
+    (extraProviders.vtMalicious === null || extraProviders.vtMalicious === 0) &&
+    (extraProviders.abuseConfidenceScore === null || extraProviders.abuseConfidenceScore < 15) &&
+    !dnsblChecks.some((c) => c.status === 'listed') &&
+    !localFeeds.feodoTracker.listed &&
+    !localFeeds.cinsArmy.listed &&
+    otxMalwareCount === 0
+  ) {
+    privacy.isProxy = false;
+    privacy.isAnonymous = privacy.isVpn || privacy.isProxy || privacy.isTor || privacy.isRelay;
+  }
+
   // 7. Community feeds (CINS Army + Feodo Tracker) — ignore feeds that failed to load
   const communityFeeds: CommunityFeedHit[] = [
     ...(localFeeds.feodoTracker.feedLoaded
@@ -2253,11 +2383,12 @@ export async function lookupIpIntelligence(
       : otxValidatedBenign
       ? 'benign'
       : 'clean',
-    score: `${otxPulseCount} pulses`,
-    summary:
-      otxPulseCount > 0
-        ? `Referenced in ${otxPulseCount} threat pulse${otxPulseCount === 1 ? '' : 's'}${otxMalwareCount > 0 ? ` · ${otxMalwareCount} malware samples` : ''}`
-        : '0 threat pulses found in AlienVault OTX',
+    score: !otxRes.ok ? 'Unavailable' : `${otxPulseCount} pulses`,
+    summary: !otxRes.ok
+      ? 'AlienVault OTX API unavailable or rate-limited; open portal directly.'
+      : otxPulseCount > 0
+      ? `Referenced in ${otxPulseCount} threat pulse${otxPulseCount === 1 ? '' : 's'}${otxMalwareCount > 0 ? ` · ${otxMalwareCount} malware samples` : ''}`
+      : '0 threat pulses found in AlienVault OTX',
     highlights: [
       ...(otxValidatedBenign ? ['Allowlisted / Validated'] : []),
       ...(otxPulses[0]?.name ? [`Latest: ${otxPulses[0].name}`] : []),
