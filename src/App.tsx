@@ -3,12 +3,14 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { flushSync } from 'react-dom';
+import type { User } from 'firebase/auth';
 import {
   AlertCircle,
   AlertTriangle,
@@ -24,6 +26,7 @@ import {
   FileSpreadsheet,
   Info,
   LocateFixed,
+  Lock,
   Menu,
   Moon,
   PanelLeftClose,
@@ -42,6 +45,13 @@ import type {
   LookupHistoryItem,
   ThreatVerdictLevel,
 } from './types/threatIntel';
+import type {
+  AccentPreset,
+  NavTabId,
+  SiteDesignConfig,
+  SocCaseRecord,
+  TeamPolicyRecord,
+} from './types/admin';
 import {
   buildMarkdownBrief,
   buildReportCsv,
@@ -52,7 +62,17 @@ import { OverviewDashboard } from './components/OverviewDashboard';
 import { InvestigationSkeleton } from './components/InvestigationSkeleton';
 import { CountryFlag } from './components/CountryFlag';
 import { CompanyIcon } from './components/CompanyIcon';
+import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { detectVisitorPublicIp } from './services/detectMyIp';
+import { auth, onAuthStateChanged, signInWithGooglePopup } from './firebase';
+import {
+  checkCurrentUserAdminAccess,
+  DEFAULT_SITE_DESIGN,
+  DEFAULT_TEAM_POLICY,
+  loadPublicSiteDesignConfig,
+  loadTeamPolicy,
+} from './services/adminFirestore';
+import { getAuthBearerHeaders } from './services/adminApi';
 
 const GeolocationPanel = lazy(() =>
   import('./components/GeolocationPanel').then((m) => ({ default: m.GeolocationPanel }))
@@ -83,6 +103,20 @@ const CorrelatedPanel = lazy(() =>
 const BatchLookupPanel = lazy(() =>
   import('./components/BatchLookupPanel').then((m) => ({ default: m.BatchLookupPanel }))
 );
+const NetworkVulnVtPanel = lazy(() =>
+  import('./components/NetworkVulnVtPanel').then((m) => ({ default: m.NetworkVulnVtPanel }))
+);
+const ForensicsSiemWorkbench = lazy(() =>
+  import('./components/ForensicsSiemWorkbench').then((m) => ({
+    default: m.ForensicsSiemWorkbench,
+  }))
+);
+const IncidentOsintPanel = lazy(() =>
+  import('./components/IncidentOsintPanel').then((m) => ({ default: m.IncidentOsintPanel }))
+);
+const AdminConsolePanel = lazy(() =>
+  import('./components/AdminConsolePanel').then((m) => ({ default: m.AdminConsolePanel }))
+);
 
 type ActiveView =
   | 'overview'
@@ -92,8 +126,73 @@ type ActiveView =
   | 'ports'
   | 'threats'
   | 'correlated'
-  | 'usage';
+  | 'usage'
+  | 'vuln_intel'
+  | 'forensics'
+  | 'incident_osint'
+  | 'admin';
 type DisplayMode = 'structured' | 'json';
+
+const STANDALONE_VIEWS = new Set<ActiveView>([
+  'batch',
+  'usage',
+  'vuln_intel',
+  'forensics',
+  'incident_osint',
+  'admin',
+]);
+
+function mapNavTabToView(tabId: NavTabId): ActiveView {
+  switch (tabId) {
+    case 'threat_reports':
+      return 'threats';
+    case 'provider_matrix':
+      return 'ports';
+    case 'network_whois':
+      return 'geolocation';
+    case 'api_usage':
+      return 'usage';
+    case 'overview':
+    case 'correlated':
+    case 'privacy':
+    case 'forensics':
+    case 'vuln_intel':
+    case 'incident_osint':
+    case 'admin':
+      return tabId;
+  }
+}
+
+const ACCENT_THEME: Record<
+  AccentPreset,
+  { underline: string; brandIcon: string; pillActive: string }
+> = {
+  obsidian: {
+    underline: 'bg-sky-600 dark:bg-sky-400',
+    brandIcon: 'text-sky-600 dark:text-sky-400',
+    pillActive: 'bg-slate-900 dark:bg-sky-600 text-white',
+  },
+  cobalt: {
+    underline: 'bg-blue-600 dark:bg-blue-400',
+    brandIcon: 'text-blue-600 dark:text-blue-400',
+    pillActive: 'bg-blue-700 dark:bg-blue-600 text-white',
+  },
+  emerald: {
+    underline: 'bg-emerald-600 dark:bg-emerald-400',
+    brandIcon: 'text-emerald-600 dark:text-emerald-400',
+    pillActive: 'bg-emerald-700 dark:bg-emerald-600 text-white',
+  },
+  amber: {
+    underline: 'bg-amber-600 dark:bg-amber-400',
+    brandIcon: 'text-amber-600 dark:text-amber-400',
+    pillActive: 'bg-amber-700 dark:bg-amber-600 text-white',
+  },
+  crimson: {
+    underline: 'bg-red-600 dark:bg-red-400',
+    brandIcon: 'text-red-600 dark:text-red-400',
+    pillActive: 'bg-red-700 dark:bg-red-600 text-white',
+  },
+};
 
 interface ViewTransitionLike {
   finished: Promise<void>;
@@ -107,26 +206,6 @@ const HISTORY_STORAGE_KEY = 'myti_history_v2';
 const THEME_STORAGE_KEY = 'myti_theme_v2';
 const SIDEBAR_STORAGE_KEY = 'myti_sidebar_v1';
 const FALLBACK_TARGET = '45.33.32.156';
-
-const QUICK_TARGETS: Array<{ ip: string; label: string; context: string }> = [
-  { ip: '193.32.126.66', label: 'Mullvad VPN', context: 'VPN · WireGuard · Risk' },
-  { ip: '185.159.157.1', label: 'ProtonVPN', context: 'VPN · No-Log · Privacy' },
-  { ip: '185.220.101.1', label: 'Tor Exit Relay', context: 'Tor · High Risk · DNSBL' },
-  { ip: '45.33.32.156', label: 'Nmap Scanme', context: 'Ports · CVEs · OTX Pulses' },
-  { ip: '1.1.1.1', label: 'Cloudflare DNS', context: 'Anycast · Verified Clean' },
-  { ip: '192.168.1.1', label: 'RFC 1918 Private', context: 'Reserved internal range' },
-];
-
-const NAV_ITEMS: Array<{ id: ActiveView; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'batch', label: 'Batch' },
-  { id: 'privacy', label: 'Privacy' },
-  { id: 'threats', label: 'Threats' },
-  { id: 'ports', label: 'Ports & CVEs' },
-  { id: 'geolocation', label: 'Geo & Network' },
-  { id: 'correlated', label: 'Correlated' },
-  { id: 'usage', label: 'API Usage' },
-];
 
 function loadHistory(): LookupHistoryItem[] {
   try {
@@ -241,6 +320,21 @@ export default function App() {
   const [batchRefreshMode, setBatchRefreshMode] = useState<boolean>(false);
   const [inspectedFromBatch, setInspectedFromBatch] = useState<boolean>(false);
 
+  // Admin, Firebase Auth, Site Design & SOC Policy State
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [adminRole, setAdminRole] = useState<'owner' | 'analyst' | null>(null);
+  const [siteDesign, setSiteDesign] = useState<SiteDesignConfig>(DEFAULT_SITE_DESIGN);
+  const [teamPolicy, setTeamPolicy] = useState<TeamPolicyRecord>(DEFAULT_TEAM_POLICY);
+  const [pendingIocPivot, setPendingIocPivot] = useState<string | null>(null);
+  const [draftCaseRequest, setDraftCaseRequest] = useState<{
+    title: string;
+    severity: SocCaseRecord['severity'];
+    summary: string;
+    observables: string[];
+    tags: string[];
+  } | null>(null);
+
   const sampleTargetsRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const themeFallbackTimerRef = useRef<number | null>(null);
@@ -251,6 +345,49 @@ export default function App() {
   useEffect(() => {
     applyThemeClass(darkMode);
   }, [darkMode]);
+
+  // Load public site design configuration & subscribe to Firebase Auth state
+  useEffect(() => {
+    let active = true;
+    void loadPublicSiteDesignConfig().then((cfg) => {
+      if (active) setSiteDesign(cfg);
+    });
+
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      setCurrentUser(user);
+      if (!user) {
+        setIsAdmin(false);
+        setAdminRole(null);
+        setTeamPolicy(DEFAULT_TEAM_POLICY);
+        return;
+      }
+      const access = await checkCurrentUserAdminAccess();
+      if (!active) return;
+      setIsAdmin(access.isAdmin);
+      setAdminRole(access.role);
+      if (access.isAdmin) {
+        try {
+          const pol = await loadTeamPolicy();
+          if (active) setTeamPolicy(pol);
+        } catch {
+          // Keep default policy on transient read issue
+        }
+      } else {
+        setTeamPolicy(DEFAULT_TEAM_POLICY);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  // Keep browser document title & description aligned with active branding
+  useEffect(() => {
+    document.title = `${siteDesign.brandName} — ${siteDesign.brandSubtitle}`;
+  }, [siteDesign.brandName, siteDesign.brandSubtitle]);
 
   // Cleanup any fallback transition timer or active lookup request on unmount
   useEffect(() => {
@@ -432,7 +569,7 @@ export default function App() {
       setSampleTargetsOpen(false);
       setInspectedFromBatch(false);
       setActiveView((prev) =>
-        prev === 'usage' || prev === 'batch' ? 'overview' : prev
+        STANDALONE_VIEWS.has(prev) ? 'overview' : prev
       );
 
       try {
@@ -442,11 +579,12 @@ export default function App() {
         let data: IpIntelligenceReport | null = null;
         let serverError: Error | null = null;
         const lookupUrl = `/api/lookup?${params.toString()}`;
+        const authHeaders = await getAuthBearerHeaders();
 
         for (let attempt = 0; attempt < 2; attempt += 1) {
           try {
             const res = await fetch(lookupUrl, {
-              headers: { Accept: 'application/json' },
+              headers: { Accept: 'application/json', ...authHeaders },
               signal: controller.signal,
             });
             const contentType = res.headers.get('content-type') ?? '';
@@ -581,7 +719,7 @@ export default function App() {
   const handleExportCsv = () => {
     if (!report) return;
     downloadFile(
-      buildReportCsv(report),
+      buildReportCsv(report, teamPolicy.redactExportsByDefault),
       `my-ti-${report.ip.replace(/[:.]/g, '-')}.csv`,
       'text/csv;charset=utf-8'
     );
@@ -601,7 +739,9 @@ export default function App() {
   const handleCopyBrief = async () => {
     if (!report) return;
     try {
-      await navigator.clipboard.writeText(buildMarkdownBrief(report));
+      await navigator.clipboard.writeText(
+        buildMarkdownBrief(report, teamPolicy.redactExportsByDefault)
+      );
       setCopiedBrief(true);
       setTimeout(() => setCopiedBrief(false), 2000);
     } catch {
@@ -617,6 +757,56 @@ export default function App() {
       // Ignore
     }
   };
+
+  const handleEscalateToCase = useCallback((targetReport: IpIntelligenceReport) => {
+    const obs = [
+      targetReport.ip,
+      ...(targetReport.network.asn ? [targetReport.network.asn] : []),
+      ...targetReport.vulnerabilities.slice(0, 5).map((v) => v.cveId),
+    ];
+    setDraftCaseRequest({
+      title: `Investigate ${targetReport.ip} — ${targetReport.verdict.label}`,
+      severity:
+        targetReport.verdict.level === 'high_risk'
+          ? 'critical'
+          : targetReport.verdict.level === 'elevated' ||
+            targetReport.verdict.level === 'anonymizer'
+          ? 'high'
+          : 'medium',
+      summary: targetReport.verdict.summary,
+      observables: obs,
+      tags: ['escalated-lookup', targetReport.verdict.level],
+    });
+    setActiveView('incident_osint');
+  }, []);
+
+  const navItems = useMemo<Array<{ id: ActiveView; label: string }>>(() => {
+    const configured = [...siteDesign.navTabs]
+      .sort((a, b) => a.order - b.order)
+      .filter((t) => t.visible || t.id === 'admin')
+      .map((t) => ({ id: mapNavTabToView(t.id), label: t.label }));
+    // Insert Batch right after Overview so multi-IP triage remains one click away
+    const idx = configured.findIndex((i) => i.id === 'overview');
+    const batchEntry = { id: 'batch' as ActiveView, label: 'Batch' };
+    if (idx >= 0) {
+      configured.splice(idx + 1, 0, batchEntry);
+    } else {
+      configured.unshift(batchEntry);
+    }
+    return configured;
+  }, [siteDesign.navTabs]);
+
+  const quickTargets = useMemo(
+    () =>
+      siteDesign.sampleTargets.map((s) => ({
+        ip: s.ip,
+        label: s.label,
+        context: s.tag,
+      })),
+    [siteDesign.sampleTargets]
+  );
+
+  const accent = ACCENT_THEME[siteDesign.accentPreset] ?? ACCENT_THEME.obsidian;
 
   const verdictVisual = report ? getVerdictVisual(report.verdict.level) : null;
   const isViewingOwnIp = Boolean(report && myPublicIp && report.ip === myPublicIp);
@@ -733,8 +923,7 @@ export default function App() {
             {history.map((item) => {
               const isActive =
                 report?.ip === item.ip &&
-                activeView !== 'usage' &&
-                activeView !== 'batch';
+                !STANDALONE_VIEWS.has(activeView);
               const vis = getVerdictVisual(item.verdictLevel);
               return (
                 <li key={item.ip}>
@@ -800,7 +989,7 @@ export default function App() {
             <svg
               viewBox="0 0 24 24"
               fill="none"
-              className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0"
+              className={`w-4 h-4 shrink-0 ${accent.brandIcon}`}
               aria-hidden="true"
             >
               <rect
@@ -820,19 +1009,18 @@ export default function App() {
                 strokeLinecap="round"
               />
             </svg>
-            <span>MY - TI</span>
+            <span>{siteDesign.brandName}</span>
           </a>
 
           {/* Zone 2: Clean single-line section navigation on desktop */}
           <nav
             aria-label="Intelligence report sections"
-            className="hidden lg:flex items-center h-full gap-5 xl:gap-6 text-[13px] font-medium"
+            className="hidden lg:flex items-center h-full gap-4 xl:gap-5 text-[12.5px] font-medium overflow-x-auto no-scrollbar min-w-0"
           >
-            {NAV_ITEMS.map((item) => {
-              const active =
-                item.id === 'usage' || item.id === 'batch'
-                  ? activeView === item.id
-                  : activeView === item.id && displayMode === 'structured';
+            {navItems.map((item) => {
+              const active = STANDALONE_VIEWS.has(item.id)
+                ? activeView === item.id
+                : activeView === item.id && displayMode === 'structured';
               return (
                 <button
                   key={item.id}
@@ -840,7 +1028,7 @@ export default function App() {
                   onClick={() => {
                     setActiveView(item.id);
                     setSampleTargetsOpen(false);
-                    if (item.id !== 'usage' && item.id !== 'batch') {
+                    if (!STANDALONE_VIEWS.has(item.id)) {
                       setDisplayMode('structured');
                     }
                   }}
@@ -855,7 +1043,7 @@ export default function App() {
                     aria-hidden="true"
                     className={`absolute inset-x-0 bottom-0 h-[2px] rounded-full transition-opacity duration-150 ${
                       active
-                        ? 'bg-sky-600 dark:bg-sky-400 opacity-100'
+                        ? `${accent.underline} opacity-100`
                         : 'bg-transparent opacity-0'
                     }`}
                   />
@@ -864,18 +1052,51 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Admin Auth Status + Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (!currentUser) {
+                  void signInWithGooglePopup().catch(() => {
+                    setActiveView('admin');
+                  });
+                } else {
+                  setActiveView('admin');
+                }
+              }}
+              title={
+                isAdmin
+                  ? `Signed in as Admin (${currentUser?.email ?? ''})`
+                  : currentUser
+                  ? `Signed in as ${currentUser.email ?? currentUser.uid}`
+                  : 'Admin Sign-In'
+              }
+              className={`hidden sm:inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isAdmin
+                  ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/[0.08] text-emerald-700 dark:text-emerald-400'
+                  : 'border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-900'
+              }`}
+            >
+              {isAdmin ? (
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>{isAdmin ? adminRole ?? 'Admin' : currentUser ? 'Account' : 'Admin'}</span>
+            </button>
+
             <button
               type="button"
               onClick={report ? handleExportJson : handleCheckMyIp}
               disabled={!report && detectingMyIp}
-              className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 text-xs font-medium rounded-lg bg-slate-900 dark:bg-sky-600 text-white hover:bg-slate-800 dark:hover:bg-sky-500 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className={`inline-flex items-center justify-center gap-1.5 h-9 px-3.5 text-xs font-medium rounded-lg disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${accent.pillActive}`}
             >
               {report ? (
                 <>
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Export JSON</span>
+                  <span className="hidden sm:inline">Export JSON</span>
+                  <span className="sm:hidden">JSON</span>
                 </>
               ) : (
                 <>
@@ -887,6 +1108,32 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {(teamPolicy.requireTlpBanner ||
+        (siteDesign.showAnnouncementBanner && siteDesign.announcementText.trim())) && (
+        <div className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-slate-100/70 dark:bg-[#08080A] px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono font-semibold text-amber-700 dark:text-amber-400 shrink-0">
+              {siteDesign.tlpLevel}
+            </span>
+            {siteDesign.showAnnouncementBanner && siteDesign.announcementText.trim() && (
+              <>
+                <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-slate-700 dark:text-zinc-300 truncate">
+                  {siteDesign.announcementText}
+                </span>
+              </>
+            )}
+          </div>
+          {isAdmin && (
+            <span className="font-mono text-emerald-700 dark:text-emerald-400 shrink-0">
+              SOC Mode: Active
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Full-Width Workspace Body */}
       <div className="flex-1 flex w-full">
@@ -1057,7 +1304,7 @@ export default function App() {
                           </p>
                         </div>
                         <ul className="divide-y divide-slate-100 dark:divide-zinc-900/90 p-1.5 max-h-[60vh] overflow-y-auto">
-                          {QUICK_TARGETS.map((item) => {
+                          {quickTargets.map((item) => {
                             const isActive = report?.ip === item.ip;
                             return (
                               <li key={item.ip}>
@@ -1091,7 +1338,7 @@ export default function App() {
                     )}
                   </div>
 
-                  {report && !loading && activeView !== 'usage' && activeView !== 'batch' && (
+                  {report && !loading && !STANDALONE_VIEWS.has(activeView) && (
                     <button
                       type="button"
                       aria-pressed={displayMode === 'json'}
@@ -1151,11 +1398,10 @@ export default function App() {
                   aria-label="Mobile section navigation"
                   className="flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1"
                 >
-                  {NAV_ITEMS.map((item) => {
-                    const active =
-                      item.id === 'usage' || item.id === 'batch'
-                        ? activeView === item.id
-                        : activeView === item.id && displayMode === 'structured';
+                  {navItems.map((item) => {
+                    const active = STANDALONE_VIEWS.has(item.id)
+                      ? activeView === item.id
+                      : activeView === item.id && displayMode === 'structured';
                     return (
                       <button
                         key={item.id}
@@ -1163,13 +1409,13 @@ export default function App() {
                         onClick={() => {
                           setActiveView(item.id);
                           setSampleTargetsOpen(false);
-                          if (item.id !== 'usage' && item.id !== 'batch') {
+                          if (!STANDALONE_VIEWS.has(item.id)) {
                             setDisplayMode('structured');
                           }
                         }}
                         className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                           active
-                            ? 'bg-slate-900 dark:bg-sky-600 text-white'
+                            ? accent.pillActive
                             : 'bg-white dark:bg-[#0A0A0C] text-slate-600 dark:text-zinc-300 border border-slate-200/90 dark:border-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-900'
                         }`}
                       >
@@ -1179,7 +1425,7 @@ export default function App() {
                   })}
                 </nav>
 
-                {report && !loading && activeView !== 'usage' && activeView !== 'batch' && (
+                {report && !loading && !STANDALONE_VIEWS.has(activeView) && (
                   <div className="flex flex-wrap items-center justify-between sm:justify-end gap-x-3 gap-y-1.5 lg:ml-auto text-xs border-t border-slate-200/60 dark:border-zinc-800/60 pt-2 md:border-t-0 md:pt-0">
                     {inspectedFromBatch && batchResults.length > 0 && (
                       <>
@@ -1240,7 +1486,7 @@ export default function App() {
               </div>
             </div>
 
-          {/* Dedicated Batch Lookup or API Usage View */}
+          {/* Dedicated Standalone Views: Batch, API Usage, Vuln/Nmap/VT, Forensics/SIEM, TheHive/Maltego, Admin */}
           {activeView === 'batch' ? (
             <div key="view-batch" className="animate-view-enter">
               <Suspense
@@ -1294,6 +1540,105 @@ export default function App() {
                 />
               </Suspense>
             </div>
+          ) : activeView === 'vuln_intel' ? (
+            <div key="view-vuln-intel" className="animate-view-enter">
+              <Suspense
+                fallback={
+                  <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] p-6 space-y-3">
+                    <div className="h-5 w-56 rounded bg-slate-200 dark:bg-zinc-900 animate-pulse" />
+                    <div className="h-48 w-full rounded-lg bg-slate-100 dark:bg-zinc-900 animate-pulse" />
+                  </div>
+                }
+              >
+                <NetworkVulnVtPanel
+                  activeReport={report}
+                  initialIoc={pendingIocPivot}
+                  onLookupIp={(ip) => {
+                    setPendingIocPivot(null);
+                    setActiveView('overview');
+                    setDisplayMode('structured');
+                    void runLookup(ip);
+                  }}
+                />
+              </Suspense>
+            </div>
+          ) : activeView === 'forensics' ? (
+            <div key="view-forensics" className="animate-view-enter">
+              <Suspense
+                fallback={
+                  <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] p-6 space-y-3">
+                    <div className="h-5 w-56 rounded bg-slate-200 dark:bg-zinc-900 animate-pulse" />
+                    <div className="h-48 w-full rounded-lg bg-slate-100 dark:bg-zinc-900 animate-pulse" />
+                  </div>
+                }
+              >
+                <ForensicsSiemWorkbench
+                  onLookupIp={(ip) => {
+                    setActiveView('overview');
+                    setDisplayMode('structured');
+                    void runLookup(ip);
+                  }}
+                  onLookupIoc={(indicator) => {
+                    setPendingIocPivot(indicator);
+                    setActiveView('vuln_intel');
+                  }}
+                />
+              </Suspense>
+            </div>
+          ) : activeView === 'incident_osint' ? (
+            <div key="view-incident-osint" className="animate-view-enter">
+              <FirebaseErrorBoundary sectionLabel="TheHive & Maltego Workbench">
+                <Suspense
+                  fallback={
+                    <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] p-6 space-y-3">
+                      <div className="h-5 w-56 rounded bg-slate-200 dark:bg-zinc-900 animate-pulse" />
+                      <div className="h-48 w-full rounded-lg bg-slate-100 dark:bg-zinc-900 animate-pulse" />
+                    </div>
+                  }
+                >
+                  <IncidentOsintPanel
+                    activeReport={report}
+                    currentUser={currentUser}
+                    isAdmin={isAdmin}
+                    adminRole={adminRole}
+                    draftCaseRequest={draftCaseRequest}
+                    onClearDraftRequest={() => setDraftCaseRequest(null)}
+                    onLookupIp={(ip) => {
+                      setActiveView('overview');
+                      setDisplayMode('structured');
+                      void runLookup(ip);
+                    }}
+                    onLookupIoc={(indicator) => {
+                      setPendingIocPivot(indicator);
+                      setActiveView('vuln_intel');
+                    }}
+                  />
+                </Suspense>
+              </FirebaseErrorBoundary>
+            </div>
+          ) : activeView === 'admin' ? (
+            <div key="view-admin" className="animate-view-enter">
+              <FirebaseErrorBoundary sectionLabel="Admin Console">
+                <Suspense
+                  fallback={
+                    <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] p-6 space-y-3">
+                      <div className="h-5 w-56 rounded bg-slate-200 dark:bg-zinc-900 animate-pulse" />
+                      <div className="h-48 w-full rounded-lg bg-slate-100 dark:bg-zinc-900 animate-pulse" />
+                    </div>
+                  }
+                >
+                  <AdminConsolePanel
+                    currentUser={currentUser}
+                    isAdmin={isAdmin}
+                    adminRole={adminRole}
+                    siteDesign={siteDesign}
+                    onSiteDesignUpdated={setSiteDesign}
+                    teamPolicy={teamPolicy}
+                    onTeamPolicyUpdated={setTeamPolicy}
+                  />
+                </Suspense>
+              </FirebaseErrorBoundary>
+            </div>
           ) : (
             <>
               {/* Inline Error Alert */}
@@ -1324,7 +1669,7 @@ export default function App() {
                     open ports, CVEs, DNSBL blocklists, and multi-engine threat intelligence.
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                    {QUICK_TARGETS.slice(0, 4).map((t) => (
+                    {quickTargets.slice(0, 4).map((t) => (
                       <button
                         key={t.ip}
                         type="button"
@@ -1420,7 +1765,7 @@ export default function App() {
                               {formatDateTimeUtc(report.queriedAt)}
                               {report.cached ? ' (cached)' : ''}
                             </span>
-                            {totalSourcesCount > 0 && (
+                            {siteDesign.showTelemetryRibbon && totalSourcesCount > 0 && (
                               <>
                                 <span aria-hidden="true">·</span>
                                 <span className="font-mono tabular-nums">
@@ -1642,6 +1987,7 @@ export default function App() {
                             setActiveView(section);
                             setDisplayMode('structured');
                           }}
+                          onEscalateCase={isAdmin ? handleEscalateToCase : undefined}
                         />
                       ) : activeView === 'correlated' ? (
                         <CorrelatedPanel

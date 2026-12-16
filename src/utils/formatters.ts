@@ -64,12 +64,17 @@ export function isSafeExternalUrl(url: string | null | undefined): boolean {
   }
 }
 
-export function buildMarkdownBrief(report: IpIntelligenceReport): string {
-  const locationParts = [
-    report.geolocation.city,
-    report.geolocation.region,
-    report.geolocation.country,
-  ].filter(Boolean);
+export function buildMarkdownBrief(
+  report: IpIntelligenceReport,
+  redact = false
+): string {
+  const locationParts = redact
+    ? [report.geolocation.region, report.geolocation.country].filter(Boolean)
+    : [
+        report.geolocation.city,
+        report.geolocation.region,
+        report.geolocation.country,
+      ].filter(Boolean);
 
   const lines = [
     `# IP Threat Intelligence Report: ${report.ip}`,
@@ -84,7 +89,7 @@ export function buildMarkdownBrief(report: IpIntelligenceReport): string {
           `- **Domain WHOIS (${report.network.domainWhois.domain})**: Registrar ${report.network.domainWhois.registrar ?? 'N/A'} · Registered ${report.network.domainWhois.registeredOn ?? 'N/A'} · Expires ${report.network.domainWhois.expiresOn ?? 'N/A'} · ${report.network.domainWhois.whoisComUrl}`,
         ]
       : []),
-    `- **Geolocation**: ${locationParts.length > 0 ? locationParts.join(', ') : 'Unavailable'} (${formatCoordinates(report.geolocation.latitude, report.geolocation.longitude)})`,
+    `- **Geolocation**: ${locationParts.length > 0 ? locationParts.join(', ') : 'Unavailable'} (${redact ? '[REDACTED]' : formatCoordinates(report.geolocation.latitude, report.geolocation.longitude)})`,
     `- **Open Ports (${report.openPorts.length})**: ${report.openPorts.length > 0 ? report.openPorts.map((p) => `${p.port}/${p.service}`).join(', ') : 'None indexed'}`,
     `- **Known CVEs**: ${report.vulnerabilities.length}`,
     `- **DNSBL Listings**: ${report.threatReports.dnsbl.listedCount} / ${report.threatReports.dnsbl.checked} checked`,
@@ -146,7 +151,10 @@ function escapeCsvCell(value: string | number | null | undefined): string {
   return str;
 }
 
-export function buildReportCsv(report: IpIntelligenceReport): string {
+export function buildReportCsv(
+  report: IpIntelligenceReport,
+  redact = false
+): string {
   const rows: Array<Array<string | number | null>> = [
     ['Section', 'Field', 'Value', 'Detail'],
     ['Summary', 'IP Address', report.ip, `IPv${report.ipVersion}`],
@@ -161,8 +169,8 @@ export function buildReportCsv(report: IpIntelligenceReport): string {
     ['Privacy', 'Anycast', report.privacy.isAnycast ? 'Yes' : 'No', ''],
     ['Geolocation', 'Country', report.geolocation.country, report.geolocation.countryCode],
     ['Geolocation', 'Region', report.geolocation.region, report.geolocation.regionCode],
-    ['Geolocation', 'City', report.geolocation.city, report.geolocation.postal],
-    ['Geolocation', 'Coordinates', formatCoordinates(report.geolocation.latitude, report.geolocation.longitude), report.geolocation.timezoneId],
+    ['Geolocation', 'City', redact ? '[REDACTED]' : report.geolocation.city, redact ? '[REDACTED]' : report.geolocation.postal],
+    ['Geolocation', 'Coordinates', redact ? '[REDACTED]' : formatCoordinates(report.geolocation.latitude, report.geolocation.longitude), report.geolocation.timezoneId],
     ['Network', 'ASN', report.network.asn, report.network.org],
     ['Network', 'ISP', report.network.isp, report.network.domain],
     ['Network', 'BGP Prefix', report.network.announcedPrefix, report.network.rir],

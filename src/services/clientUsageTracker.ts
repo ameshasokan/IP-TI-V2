@@ -457,6 +457,11 @@ export function getClientUsageSnapshot(): ApiUsageSnapshot {
   const totalErrorCalls = providers.reduce((sum, p) => sum + p.errorCalls, 0);
   const totalRateLimitedCalls = providers.reduce((sum, p) => sum + p.rateLimitedCalls, 0);
 
+  const avgCallsPerLiveLookup =
+    clientState.liveLookups > 0
+      ? Math.max(1, Math.round(totalOutboundCalls / clientState.liveLookups))
+      : 8;
+
   return {
     generatedAt: new Date().toISOString(),
     trackingStartedAt: clientState.trackingStartedAt,
@@ -465,7 +470,7 @@ export function getClientUsageSnapshot(): ApiUsageSnapshot {
       totalLookups: clientState.totalLookups,
       liveLookups: clientState.liveLookups,
       cacheHits: clientState.cacheHits,
-      estimatedCallsSaved: 0,
+      estimatedCallsSaved: clientState.cacheHits * avgCallsPerLiveLookup,
       activeCacheEntries: 0,
       totalOutboundCalls,
       totalSuccessCalls,

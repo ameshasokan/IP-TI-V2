@@ -35,6 +35,7 @@ import {
   downloadFile,
 } from '../utils/formatters';
 import { CountryFlag } from './CountryFlag';
+import { getAuthBearerHeaders } from '../services/adminApi';
 
 export const MAX_BATCH_TARGETS = 50;
 const CHUNK_SIZE = 10;
@@ -210,12 +211,14 @@ export function BatchLookupPanel({
     signal: AbortSignal
   ): Promise<BatchLookupResponse> => {
     try {
+      const authHeaders = await getAuthBearerHeaders();
       const res = await fetch('/api/lookup/batch', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
           'X-Requested-With': 'MY-TI-Client',
+          ...authHeaders,
         },
         body: JSON.stringify({ targets: chunk, refresh }),
         signal,

@@ -4,6 +4,10 @@ import type {
   ProviderQuotaInfo,
   ProviderUsageEntry,
 } from '../src/types/threatIntel.ts';
+import {
+  getAllRegisteredSecretValues,
+  getCustomProvidersForUsageSnapshot,
+} from './adminState.ts';
 import { encodeBase64Utf8, getRuntimeEnv } from './runtimeEnv.ts';
 
 const USER_AGENT = 'MY-TI-Workbench/1.0';
@@ -29,13 +33,18 @@ const SECRET_ENV_VARS = [
 
 function redactSecrets(input: string): string {
   let sanitized = input.replace(
-    /([?&](?:key|api_?key|token|secret|password)=)[^&\s]+/gi,
+    /([?&](?:key|api_?key|token|secret|password|apikey)=)[^&\s]+/gi,
     '$1[REDACTED]'
   );
   for (const varName of SECRET_ENV_VARS) {
     const val = getRuntimeEnv(varName);
     if (val && val.length >= 6 && sanitized.includes(val)) {
       sanitized = sanitized.split(val).join('[REDACTED]');
+    }
+  }
+  for (const extraSecret of getAllRegisteredSecretValues()) {
+    if (extraSecret.length >= 6 && sanitized.includes(extraSecret)) {
+      sanitized = sanitized.split(extraSecret).join('[REDACTED]');
     }
   }
   return sanitized;
@@ -240,6 +249,15 @@ const PROVIDER_CATALOG: ProviderDefinition[] = [
     keyEnvVar: null,
     dashboardUrl: 'https://www.whois.com/whois/',
     defaultNote: 'Public IP & domain WHOIS registry records',
+  },
+  {
+    id: 'doh_dns',
+    name: 'Google DoH & PTR',
+    category: 'network',
+    tier: 'public',
+    keyEnvVar: null,
+    dashboardUrl: 'https://dns.google/',
+    defaultNote: 'DNS over HTTPS for hostname resolution & reverse PTR lookup',
   },
 ];
 
@@ -905,7 +923,10 @@ export async function resetUsageCounters(): Promise<void> {
   schedulePersist();
 }
 
-export async function getApiUsageSnapshot(activeCacheEntries: number): Promise<ApiUsageSnapshot> {
+export async function getApiUsageSnapshot(
+  activeCacheEntries: number,
+  includeCustomAdminProviders = false
+): Promise<ApiUsageSnapshot> {
   await ensureDiskStateLoaded();
 
   const providers: ProviderUsageEntry[] = PROVIDER_CATALOG.map((def) => {
@@ -938,6 +959,47 @@ export async function getApiUsageSnapshot(activeCacheEntries: number): Promise<A
       },
     };
   });
+
+  if (includeCustomAdminProviders) {
+    for (const cp of getCustomProvidersForUsageSnapshot()) {
+      let safeOriginUrl = 'https://custom-endpoint';
+      try {
+        safeOriginUrl = new URL(cp.urlTemplate.replace(/\{ip\}/gi, '1.1.1.1')).origin;
+      } catch {
+        safeOriginUrl = 'https://custom-endpoint';
+      }
+      providers.push({
+        id: cp.id,
+        name: cp.name,
+        category: 'threat_intel',
+        tier: 'keyed',
+        configured: cp.configured,
+        keyEnvVar: 'CUSTOM_SECRET',
+        dashboardUrl: safeOriginUrl,
+        totalCalls: cp.totalCalls,
+        successCalls: cp.successCalls,
+        errorCalls: cp.errorCalls,
+        rateLimitedCalls: 0,
+        avgLatencyMs: cp.avgLatencyMs,
+        lastStatus: cp.lastStatus,
+        lastCalledAt: cp.lastCalledAt,
+        lastError: cp.lastError,
+        quota: {
+          used: cp.totalCalls,
+          remaining: null,
+          limit: null,
+          period: 'Custom Endpoint',
+          resetsAt: null,
+          plan: 'Admin Defined',
+          note: cp.configured
+            ? 'Custom Threat Intel API configured in Admin Console'
+            : 'Auth secret required in Admin Console',
+          source: 'tracked',
+          updatedAt: cp.lastCalledAt,
+        },
+      });
+    }
+  }
 
   const keyedProviders = providers.filter((p) => p.tier === 'keyed');
   const configuredKeyedCount = keyedProviders.filter((p) => p.configured).length;

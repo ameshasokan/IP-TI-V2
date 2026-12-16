@@ -29,11 +29,16 @@ import {
   recordProviderCall,
   setProviderCooldown,
 } from './apiUsage.ts';
+import {
+  evaluateIocRulesForTarget,
+  getAppliedNonSecretCustomFields,
+  getTeamCacheTtlMs,
+  runCustomProvidersForIp,
+} from './adminState.ts';
 import { getRuntimeEnv } from './runtimeEnv.ts';
 
 const USER_AGENT = 'MY-TI-Workbench/1.0';
 const FETCH_TIMEOUT_MS = 4800;
-const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
 
 const isCloudflareWorker =
@@ -69,6 +74,7 @@ async function resolveDnsOverHttps(
   name: string,
   type: 'A' | 'AAAA' | 'PTR'
 ): Promise<{ status: number; answers: Array<{ type: number; data: string }> } | null> {
+  const startedAt = Date.now();
   try {
     const res = await fetch(
       `https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`,
@@ -77,6 +83,12 @@ async function resolveDnsOverHttps(
         headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
       }
     );
+    recordProviderCall({
+      providerId: 'doh_dns',
+      ok: res.ok,
+      status: res.status,
+      latencyMs: Date.now() - startedAt,
+    });
     if (!res.ok) return null;
     const json = (await res.json()) as {
       Status?: number;
@@ -90,6 +102,13 @@ async function resolveDnsOverHttps(
       : [];
     return { status: typeof json.Status === 'number' ? json.Status : 0, answers };
   } catch {
+    recordProviderCall({
+      providerId: 'doh_dns',
+      ok: false,
+      status: 0,
+      latencyMs: Date.now() - startedAt,
+      errorMessage: 'DNS over HTTPS lookup failed',
+    });
     return null;
   }
 }
@@ -115,6 +134,12 @@ interface CacheEntry {
 }
 
 const reportCache = new Map<string, CacheEntry>();
+
+export function clearLookupCache(): number {
+  const cleared = reportCache.size;
+  reportCache.clear();
+  return cleared;
+}
 
 export function getActiveCacheEntryCount(): number {
   const now = Date.now();
@@ -544,9 +569,26 @@ function mapVulnerabilities(vulns: string[]): VulnerabilityEntry[] {
 async function queryPtrRecords(ip: string, ipVersion: 4 | 6): Promise<string[]> {
   const nodeDns = await getNodeDns();
   if (nodeDns) {
+    const startedAt = Date.now();
     try {
-      return await nodeDns.reverse(ip);
-    } catch {
+      const records = await nodeDns.reverse(ip);
+      recordProviderCall({
+        providerId: 'doh_dns',
+        ok: true,
+        status: 200,
+        latencyMs: Date.now() - startedAt,
+      });
+      return records;
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      const isNxOrEmpty = code === 'ENOTFOUND' || code === 'ENODATA';
+      recordProviderCall({
+        providerId: 'doh_dns',
+        ok: isNxOrEmpty,
+        status: isNxOrEmpty ? 200 : 0,
+        latencyMs: Date.now() - startedAt,
+        errorMessage: isNxOrEmpty ? null : 'PTR lookup failed',
+      });
       return [];
     }
   }
@@ -1386,9 +1428,42 @@ function buildVerdict(params: {
   };
 }
 
+export interface LookupAuthContext {
+  isVerifiedAdmin: boolean;
+}
+
+async function attachAdminSocEnrichment(
+  report: IpIntelligenceReport,
+  authContext?: LookupAuthContext
+): Promise<IpIntelligenceReport> {
+  if (!authContext?.isVerifiedAdmin) {
+    return report;
+  }
+
+  const [customProviderResults, iocMatches] = await Promise.all([
+    report.isPrivateOrReserved ? Promise.resolve([]) : runCustomProvidersForIp(report.ip),
+    Promise.resolve(
+      evaluateIocRulesForTarget({
+        ip: report.ip,
+        hostname: report.resolvedFromHostname ?? report.network.domain ?? report.network.hostnames[0] ?? null,
+        asn: report.network.asn,
+      })
+    ),
+  ]);
+  const customFieldsApplied = getAppliedNonSecretCustomFields();
+
+  return {
+    ...report,
+    iocMatches,
+    customProviderResults,
+    customFieldsApplied,
+  };
+}
+
 export async function lookupIpIntelligence(
   rawInput: string,
-  bypassCache = false
+  bypassCache = false,
+  authContext?: LookupAuthContext
 ): Promise<IpIntelligenceReport> {
   const lookupStartedAt = Date.now();
   const { ip, ipVersion, resolvedFromHostname } = await resolveTargetInput(rawInput);
@@ -1396,7 +1471,7 @@ export async function lookupIpIntelligence(
   // Check private/reserved ranges BEFORE any outbound network request
   const reserved = classifyReservedIp(ip);
   if (reserved.isReserved) {
-    return {
+    const reservedReport: IpIntelligenceReport = {
       ip,
       ipVersion,
       queriedInput: rawInput.trim(),
@@ -1529,6 +1604,7 @@ export async function lookupIpIntelligence(
         { name: 'RFC Address Classifier', ok: true, note: reserved.range ?? 'Reserved range' },
       ],
     };
+    return attachAdminSocEnrichment(reservedReport, authContext);
   }
 
   const cacheKey = resolvedFromHostname
@@ -1544,12 +1620,13 @@ export async function lookupIpIntelligence(
         upstreamCalls: 0,
         durationMs: Date.now() - lookupStartedAt,
       });
-      return {
+      const baseCached: IpIntelligenceReport = {
         ...cached.report,
         queriedInput: rawInput.trim(),
         resolvedFromHostname,
         cached: true,
       };
+      return attachAdminSocEnrichment(baseCached, authContext);
     }
   }
 
@@ -2199,7 +2276,7 @@ export async function lookupIpIntelligence(
     extraProviders.providers.pulsedive,
     extraProviders.providers.censys,
   ];
-  const providers: ProviderEngineResult[] = allProviders.filter((p) => p.status === 'live');
+  const providers: ProviderEngineResult[] = allProviders;
 
   // 9. Multi-Engine Composite Reputation Risk Score (0-100)
   // Core reputation engines: VirusTotal, AbuseIPDB, GreyNoise, AlienVault OTX
@@ -2357,19 +2434,21 @@ export async function lookupIpIntelligence(
   const sources: SourceStatus[] = [
     { name: 'IPinfo', ok: ii !== null, note: ii ? `${ii.city ?? ii.country ?? 'Geo'}${ii.anycast ? ' · Anycast' : ''}` : 'Unavailable' },
     { name: 'proxycheck.io', ok: pcRaw !== null, note: pcRaw !== null ? `Risk ${pcRiskScore ?? 0}/100 · ${pcType ?? 'Checked'}` : 'Unavailable' },
-    { name: 'Pulsedive', ok: extraProviders.pulsedive.available, note: extraProviders.pulsediveRisk ? `Risk: ${extraProviders.pulsediveRisk}` : 'Checked' },
-    { name: 'Shodan', ok: shodanIdbRes.ok || shodanIdbRes.status === 404 || shodanFullRes.ok, note: `${openPorts.length} ports · ${vulnerabilities.length} CVEs` },
+    { name: 'Pulsedive', ok: extraProviders.pulsedive.available, note: extraProviders.pulsediveRisk ? `Risk: ${extraProviders.pulsediveRisk}` : extraProviders.pulsedive.available ? 'Checked' : 'Rate limited / Unavailable' },
+    { name: 'Shodan', ok: shodanIdbRes.ok || shodanIdbRes.status === 404 || shodanFullRes.ok, note: shodanIdbRes.ok || shodanIdbRes.status === 404 || shodanFullRes.ok ? `${openPorts.length} ports · ${vulnerabilities.length} CVEs` : 'Unavailable' },
     { name: 'AlienVault OTX', ok: otxRes.ok, note: otxRes.ok ? `${otxPulseCount} pulses` : 'Unavailable' },
     { name: 'GreyNoise', ok: gnAvailable, note: gnAvailable ? (greynoise.noise ? 'Scanner' : greynoise.riot ? 'RIOT' : 'Not observed') : 'Rate limited' },
-    { name: 'RIPEstat & RDAP', ok: ripeNetRes.ok || rdapRes.ok, note: ripePrefix ?? rdapInfo.handle ?? 'Registry' },
+    { name: 'RIPEstat & RDAP', ok: ripeNetRes.ok || rdapRes.ok, note: ripeNetRes.ok || rdapRes.ok ? (ripePrefix ?? rdapInfo.handle ?? 'Registry') : 'Unavailable' },
     {
       name: 'Whois.com',
       ok: whoisComIpRes.ok || whoisComDomainRes !== null,
       note: whoisComDomainRes
         ? `${whoisComDomainRes.domain} · ${whoisComDomainRes.registrar ?? 'Domain WHOIS'}`
-        : whoisComIpRes.rir ?? whoisComIpRes.maintainer ?? 'WHOIS Registry',
+        : whoisComIpRes.ok
+        ? whoisComIpRes.rir ?? whoisComIpRes.maintainer ?? 'WHOIS Registry'
+        : 'Unavailable',
     },
-  ].filter((s) => s.ok);
+  ];
 
   const report: IpIntelligenceReport = {
     ip,
@@ -2416,33 +2495,48 @@ export async function lookupIpIntelligence(
     const oldestKey = reportCache.keys().next().value;
     if (oldestKey) reportCache.delete(oldestKey);
   }
-  reportCache.set(cacheKey, { report, expiresAt: Date.now() + CACHE_TTL_MS });
+  reportCache.set(cacheKey, { report, expiresAt: Date.now() + getTeamCacheTtlMs() });
 
-  const baseUpstreamCalls =
-    4 + // ipinfo, proxycheck, ip-api, ipwho.is
-    (ipVersion === 4 ? 2 : 0) + // shodan internetdb + greynoise
-    (shodanKey && ipVersion === 4 ? 1 : 0) +
-    2 + // OTX general + malware
-    2 + // RIPEstat network + abuse
-    1 + // ARIN RDAP
-    1 + // Whois.com IP
-    (resolvedFromHostname ? 1 : 0) + // Whois.com Domain
+  const jsonFetchCount = (res: unknown, executedCondition = true) =>
+    executedCondition &&
+    !(res as { skippedByCooldown?: boolean } | null | undefined)?.skippedByCooldown
+      ? 1
+      : 0;
+
+  const actualUpstreamCalls =
+    jsonFetchCount(ipinfoRes) +
+    jsonFetchCount(proxycheckRes) +
+    jsonFetchCount(ipApiComRes) +
+    jsonFetchCount(ipwhoisRes) +
+    jsonFetchCount(shodanIdbRes, ipVersion === 4) +
+    jsonFetchCount(shodanFullRes, Boolean(shodanKey) && ipVersion === 4) +
+    jsonFetchCount(greynoiseRes, ipVersion === 4) +
+    jsonFetchCount(otxRes) +
+    jsonFetchCount(otxMalwareRes) +
+    jsonFetchCount(ripeNetRes) +
+    jsonFetchCount(ripeAbuseRes) +
+    jsonFetchCount(rdapRes) +
+    1 + // whoisComIp
+    (resolvedFromHostname ? 1 : 0) + // whoisComDomain
+    (ipVersion === 4 ? 1 : 0) + // dnsbl sweep tracked as 1 aggregated call
+    localFeeds.feedsFetchedCount +
     extraProviders.outboundCalls;
 
   recordLookupEvent({
     ip,
     cached: false,
-    upstreamCalls: baseUpstreamCalls,
+    upstreamCalls: actualUpstreamCalls,
     durationMs: Date.now() - lookupStartedAt,
   });
 
-  return report;
+  return attachAdminSocEnrichment(report, authContext);
 }
 
 export async function lookupIpIntelligenceBatch(
   rawTargets: string[],
   bypassCache = false,
-  concurrency = 4
+  concurrency = 4,
+  authContext?: LookupAuthContext
 ): Promise<BatchLookupResponse> {
   const startedAt = Date.now();
   const seen = new Set<string>();
@@ -2468,7 +2562,7 @@ export async function lookupIpIntelligenceBatch(
       if (idx >= targets.length) break;
       const target = targets[idx];
       try {
-        const report = await lookupIpIntelligence(target, bypassCache);
+        const report = await lookupIpIntelligence(target, bypassCache, authContext);
         results[idx] = { input: target, ok: true, report };
       } catch (err) {
         const message =

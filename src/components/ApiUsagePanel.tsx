@@ -15,6 +15,7 @@ import {
   resetClientUsageCounters,
 } from '../services/clientUsageTracker';
 import { formatDateTimeUtc, isSafeExternalUrl } from '../utils/formatters';
+import { getAuthBearerHeaders } from '../services/adminApi';
 
 interface ApiUsagePanelProps {
   onInspectIp: (ip: string) => void;
@@ -94,8 +95,9 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
       nonJson?: boolean;
     }> => {
       try {
+        const authHeaders = await getAuthBearerHeaders();
         const res = await fetch(endpoint, {
-          headers: { Accept: 'application/json' },
+          headers: { Accept: 'application/json', ...authHeaders },
           cache: 'no-store',
           signal,
         });

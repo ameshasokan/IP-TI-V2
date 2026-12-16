@@ -1,0 +1,546 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdminEmail() {
+      return isSignedIn() && (
+        request.auth.token.email == 'hello@ameshasokan.com' ||
+        request.auth.token.email == 'llmresearch007@gmail.com'
+      );
+    }
+
+    function isAdminRecordActive() {
+      return exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (isBootstrappedAdminEmail() || isAdminRecordActive());
+    }
+
+    function isNonEmptyBoundedString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidSiteDesignConfig(data) {
+      return data.keys().hasAll([
+          'brandName',
+          'brandSubtitle',
+          'accentPreset',
+          'tlpLevel',
+          'announcementText',
+          'showAnnouncementBanner',
+          'showTelemetryRibbon',
+          'navTabs',
+          'sampleTargets',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'brandName',
+          'brandSubtitle',
+          'accentPreset',
+          'tlpLevel',
+          'announcementText',
+          'showAnnouncementBanner',
+          'showTelemetryRibbon',
+          'navTabs',
+          'sampleTargets',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        isNonEmptyBoundedString(data.brandName, 64) &&
+        isBoundedString(data.brandSubtitle, 140) &&
+        data.accentPreset in ['obsidian', 'cobalt', 'emerald', 'amber', 'crimson'] &&
+        data.tlpLevel in ['TLP:CLEAR', 'TLP:GREEN', 'TLP:AMBER', 'TLP:AMBER+STRICT', 'TLP:RED'] &&
+        isBoundedString(data.announcementText, 240) &&
+        data.showAnnouncementBanner is bool &&
+        data.showTelemetryRibbon is bool &&
+        data.navTabs is list &&
+        data.navTabs.size() <= 12 &&
+        (data.navTabs.size() == 0 || data.navTabs[0] is map) &&
+        data.sampleTargets is list &&
+        data.sampleTargets.size() <= 8 &&
+        (data.sampleTargets.size() == 0 || data.sampleTargets[0] is map) &&
+        isValidId(data.updatedByUid) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'active',
+          'addedByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'active',
+          'addedByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isNonEmptyBoundedString(data.email, 160) &&
+        isNonEmptyBoundedString(data.displayName, 80) &&
+        data.role in ['owner', 'analyst'] &&
+        data.active is bool &&
+        isValidId(data.addedByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidIocRule(data) {
+      return data.keys().hasAll([
+          'indicator',
+          'indicatorType',
+          'action',
+          'severity',
+          'tlp',
+          'reason',
+          'ticketRef',
+          'enabled',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'indicator',
+          'indicatorType',
+          'action',
+          'severity',
+          'tlp',
+          'reason',
+          'ticketRef',
+          'enabled',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNonEmptyBoundedString(data.indicator, 160) &&
+        data.indicatorType in ['ip', 'cidr', 'asn', 'domain', 'hash'] &&
+        data.action in ['block', 'flag', 'allow', 'monitor'] &&
+        data.severity in ['critical', 'high', 'medium', 'low', 'info'] &&
+        data.tlp in ['TLP:CLEAR', 'TLP:GREEN', 'TLP:AMBER', 'TLP:AMBER+STRICT', 'TLP:RED'] &&
+        isBoundedString(data.reason, 300) &&
+        isBoundedString(data.ticketRef, 64) &&
+        data.enabled is bool &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidCustomProvider(data) {
+      return data.keys().hasAll([
+          'name',
+          'category',
+          'urlTemplate',
+          'method',
+          'authHeaderName',
+          'authScheme',
+          'verdictPath',
+          'scorePath',
+          'summaryPath',
+          'timeoutMs',
+          'enabled',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name',
+          'category',
+          'urlTemplate',
+          'method',
+          'authHeaderName',
+          'authScheme',
+          'verdictPath',
+          'scorePath',
+          'summaryPath',
+          'timeoutMs',
+          'enabled',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNonEmptyBoundedString(data.name, 64) &&
+        data.category in ['Threat Intel', 'Geo & Privacy', 'Network & WHOIS', 'Internal Feed'] &&
+        isNonEmptyBoundedString(data.urlTemplate, 400) &&
+        data.urlTemplate.matches('^https://.*') &&
+        data.method in ['GET', 'POST'] &&
+        isBoundedString(data.authHeaderName, 64) &&
+        data.authScheme in ['none', 'bearer', 'header', 'query'] &&
+        isBoundedString(data.verdictPath, 120) &&
+        isBoundedString(data.scorePath, 120) &&
+        isBoundedString(data.summaryPath, 120) &&
+        data.timeoutMs is number &&
+        data.timeoutMs >= 500 &&
+        data.timeoutMs <= 15000 &&
+        data.enabled is bool &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidCustomField(data) {
+      return data.keys().hasAll([
+          'key',
+          'label',
+          'section',
+          'fieldType',
+          'value',
+          'description',
+          'includeInReports',
+          'enabled',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'key',
+          'label',
+          'section',
+          'fieldType',
+          'value',
+          'description',
+          'includeInReports',
+          'enabled',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNonEmptyBoundedString(data.key, 64) &&
+        data.key.matches('^[a-zA-Z0-9_.-]+$') &&
+        isNonEmptyBoundedString(data.label, 80) &&
+        data.section in ['api', 'security', 'design', 'workflow', 'metadata'] &&
+        data.fieldType in ['string', 'number', 'boolean', 'url', 'secret'] &&
+        isBoundedString(data.value, 500) &&
+        (data.fieldType != 'secret' || data.value == '') &&
+        isBoundedString(data.description, 200) &&
+        data.includeInReports is bool &&
+        data.enabled is bool &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidTeamPolicy(data) {
+      return data.keys().hasAll([
+          'cacheTtlMinutes',
+          'redactExportsByDefault',
+          'enableCustomProviders',
+          'requireTlpBanner',
+          'autoFlagWatchlistMatches',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'cacheTtlMinutes',
+          'redactExportsByDefault',
+          'enableCustomProviders',
+          'requireTlpBanner',
+          'autoFlagWatchlistMatches',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.cacheTtlMinutes is number &&
+        data.cacheTtlMinutes >= 1 &&
+        data.cacheTtlMinutes <= 1440 &&
+        data.redactExportsByDefault is bool &&
+        data.enableCustomProviders is bool &&
+        data.requireTlpBanner is bool &&
+        data.autoFlagWatchlistMatches is bool &&
+        isValidId(data.updatedByUid) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidSocCase(data) {
+      return data.keys().hasAll([
+          'title',
+          'severity',
+          'tlp',
+          'pap',
+          'status',
+          'assigneeEmail',
+          'summary',
+          'observables',
+          'tags',
+          'tasks',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title',
+          'severity',
+          'tlp',
+          'pap',
+          'status',
+          'assigneeEmail',
+          'summary',
+          'observables',
+          'tags',
+          'tasks',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNonEmptyBoundedString(data.title, 120) &&
+        data.severity in ['critical', 'high', 'medium', 'low'] &&
+        data.tlp in ['TLP:CLEAR', 'TLP:GREEN', 'TLP:AMBER', 'TLP:AMBER+STRICT', 'TLP:RED'] &&
+        data.pap in ['PAP:WHITE', 'PAP:GREEN', 'PAP:AMBER', 'PAP:RED'] &&
+        data.status in ['open', 'in_progress', 'contained', 'closed'] &&
+        isBoundedString(data.assigneeEmail, 160) &&
+        isBoundedString(data.summary, 1500) &&
+        data.observables is list &&
+        data.observables.size() <= 25 &&
+        (data.observables.size() == 0 || data.observables[0] is string) &&
+        data.tags is list &&
+        data.tags.size() <= 12 &&
+        (data.tags.size() == 0 || data.tags[0] is string) &&
+        data.tasks is list &&
+        data.tasks.size() <= 20 &&
+        (data.tasks.size() == 0 || data.tasks[0] is map) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAuditLogEntry(data) {
+      return data.keys().hasAll([
+          'actorUid',
+          'actorEmail',
+          'action',
+          'targetType',
+          'targetId',
+          'summary',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'actorUid',
+          'actorEmail',
+          'action',
+          'targetType',
+          'targetId',
+          'summary',
+          'createdAt'
+        ]) &&
+        isValidId(data.actorUid) &&
+        data.actorUid == request.auth.uid &&
+        isNonEmptyBoundedString(data.actorEmail, 160) &&
+        isNonEmptyBoundedString(data.action, 64) &&
+        isNonEmptyBoundedString(data.targetType, 48) &&
+        isNonEmptyBoundedString(data.targetId, 128) &&
+        isNonEmptyBoundedString(data.summary, 240) &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    // Public UI design & branding settings (doc id: design) - read public, write admin only
+    match /site_settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'design';
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId) && settingId == 'design' && isAdmin() && isValidSiteDesignConfig(incoming());
+      allow update: if isValidId(settingId) && settingId == 'design' && isAdmin() && isValidSiteDesignConfig(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'brandName',
+          'brandSubtitle',
+          'accentPreset',
+          'tlpLevel',
+          'announcementText',
+          'showAnnouncementBanner',
+          'showTelemetryRibbon',
+          'navTabs',
+          'sampleTargets',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Authorized Admin RBAC documents (strictly admin-only, no public PII leak)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || (isSignedIn() && adminId == request.auth.uid));
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId) && isAdmin() && isValidAdminUser(incoming()) &&
+        incoming().uid == adminId &&
+        incoming().addedByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(adminId) && isAdmin() && isValidAdminUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().addedByUid == existing().addedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'active', 'updatedAt']);
+      allow delete: if isValidId(adminId) && isAdmin() && adminId != request.auth.uid;
+    }
+
+    // SOC Custom IOC Watchlists / Blocklists / Allowlists
+    match /ioc_rules/{ruleId} {
+      allow get: if isValidId(ruleId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(ruleId) && isAdmin() && isValidIocRule(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(ruleId) && isAdmin() && isValidIocRule(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'indicator',
+          'indicatorType',
+          'action',
+          'severity',
+          'tlp',
+          'reason',
+          'ticketRef',
+          'enabled',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(ruleId) && isAdmin();
+    }
+
+    // Custom HTTP Threat Intel API endpoint definitions (zero secrets stored here)
+    match /custom_providers/{providerId} {
+      allow get: if isValidId(providerId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(providerId) && isAdmin() && isValidCustomProvider(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(providerId) && isAdmin() && isValidCustomProvider(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'category',
+          'urlTemplate',
+          'method',
+          'authHeaderName',
+          'authScheme',
+          'verdictPath',
+          'scorePath',
+          'summaryPath',
+          'timeoutMs',
+          'enabled',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(providerId) && isAdmin();
+    }
+
+    // Custom Administrator Configuration Fields (plaintext secret values strictly forbidden)
+    match /custom_fields/{fieldId} {
+      allow get: if isValidId(fieldId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(fieldId) && isAdmin() && isValidCustomField(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(fieldId) && isAdmin() && isValidCustomField(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'key',
+          'label',
+          'section',
+          'fieldType',
+          'value',
+          'description',
+          'includeInReports',
+          'enabled',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(fieldId) && isAdmin();
+    }
+
+    // SOC Team Security & Operational Policy
+    match /team_policies/{policyId} {
+      allow get: if isValidId(policyId) && policyId == 'default' && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(policyId) && policyId == 'default' && isAdmin() && isValidTeamPolicy(incoming());
+      allow update: if isValidId(policyId) && policyId == 'default' && isAdmin() && isValidTeamPolicy(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'cacheTtlMinutes',
+          'redactExportsByDefault',
+          'enableCustomProviders',
+          'requireTlpBanner',
+          'autoFlagWatchlistMatches',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // TheHive Cyber Incident Management Cases (admin-only)
+    match /soc_cases/{caseId} {
+      allow get: if isValidId(caseId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(caseId) && isAdmin() && isValidSocCase(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(caseId) && isAdmin() && isValidSocCase(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'severity',
+          'tlp',
+          'pap',
+          'status',
+          'assigneeEmail',
+          'summary',
+          'observables',
+          'tags',
+          'tasks',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(caseId) && isAdmin();
+    }
+
+    // Immutable SOC Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() && isValidAuditLogEntry(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

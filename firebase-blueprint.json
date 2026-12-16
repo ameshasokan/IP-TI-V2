@@ -1,0 +1,533 @@
+{
+  "entities": {
+    "SiteDesignConfig": {
+      "title": "SiteDesignConfig",
+      "description": "Public UI customization settings for branding, navigation tabs, theme accent, TLP banner, and sample lookup targets. Must never contain secrets or PII.",
+      "type": "object",
+      "properties": {
+        "brandName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "brandSubtitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "accentPreset": {
+          "type": "string",
+          "enum": ["obsidian", "cobalt", "emerald", "amber", "crimson"],
+          "maxLength": 24
+        },
+        "tlpLevel": {
+          "type": "string",
+          "enum": ["TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:AMBER+STRICT", "TLP:RED"],
+          "maxLength": 24
+        },
+        "announcementText": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "showAnnouncementBanner": {
+          "type": "boolean"
+        },
+        "showTelemetryRibbon": {
+          "type": "boolean"
+        },
+        "navTabs": {
+          "type": "array",
+          "description": "Ordered list of navigation tab configurations (max 12 items)"
+        },
+        "sampleTargets": {
+          "type": "array",
+          "description": "Ordered list of quick-test sample IP targets (max 8 items)"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "brandName",
+        "brandSubtitle",
+        "accentPreset",
+        "tlpLevel",
+        "announcementText",
+        "showAnnouncementBanner",
+        "showTelemetryRibbon",
+        "navTabs",
+        "sampleTargets",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized security administrator record keyed by Firebase UID. Restricted strictly to admins.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "analyst"],
+          "maxLength": 24
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "addedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "active",
+        "addedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IocRule": {
+      "title": "IocRule",
+      "description": "SOC team custom IOC watchlist, allowlist, or blocklist rule. Strictly admin-only to prevent internal watchlist disclosure.",
+      "type": "object",
+      "properties": {
+        "indicator": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "indicatorType": {
+          "type": "string",
+          "enum": ["ip", "cidr", "asn", "domain", "hash"],
+          "maxLength": 16
+        },
+        "action": {
+          "type": "string",
+          "enum": ["block", "flag", "allow", "monitor"],
+          "maxLength": 16
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low", "info"],
+          "maxLength": 16
+        },
+        "tlp": {
+          "type": "string",
+          "enum": ["TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:AMBER+STRICT", "TLP:RED"],
+          "maxLength": 24
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "ticketRef": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "indicator",
+        "indicatorType",
+        "action",
+        "severity",
+        "tlp",
+        "reason",
+        "ticketRef",
+        "enabled",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomProviderDef": {
+      "title": "CustomProviderDef",
+      "description": "Metadata and JSON extractor configuration for a custom HTTP Threat Intel API. Never stores plaintext API keys or credentials.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Threat Intel", "Geo & Privacy", "Network & WHOIS", "Internal Feed"],
+          "maxLength": 32
+        },
+        "urlTemplate": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "method": {
+          "type": "string",
+          "enum": ["GET", "POST"],
+          "maxLength": 8
+        },
+        "authHeaderName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "authScheme": {
+          "type": "string",
+          "enum": ["none", "bearer", "header", "query"],
+          "maxLength": 16
+        },
+        "verdictPath": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "scorePath": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "summaryPath": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "timeoutMs": {
+          "type": "number"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "category",
+        "urlTemplate",
+        "method",
+        "authHeaderName",
+        "authScheme",
+        "verdictPath",
+        "scorePath",
+        "summaryPath",
+        "timeoutMs",
+        "enabled",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomConfigField": {
+      "title": "CustomConfigField",
+      "description": "Custom administrator configuration field definition and non-secret value. When fieldType is 'secret', value MUST remain masked/empty in Firestore.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.-]+$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "section": {
+          "type": "string",
+          "enum": ["api", "security", "design", "workflow", "metadata"],
+          "maxLength": 24
+        },
+        "fieldType": {
+          "type": "string",
+          "enum": ["string", "number", "boolean", "url", "secret"],
+          "maxLength": 16
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "includeInReports": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "section",
+        "fieldType",
+        "value",
+        "description",
+        "includeInReports",
+        "enabled",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TeamPolicy": {
+      "title": "TeamPolicy",
+      "description": "SOC team security, cache TTL, redaction, and operational policies.",
+      "type": "object",
+      "properties": {
+        "cacheTtlMinutes": {
+          "type": "number"
+        },
+        "redactExportsByDefault": {
+          "type": "boolean"
+        },
+        "enableCustomProviders": {
+          "type": "boolean"
+        },
+        "requireTlpBanner": {
+          "type": "boolean"
+        },
+        "autoFlagWatchlistMatches": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "cacheTtlMinutes",
+        "redactExportsByDefault",
+        "enableCustomProviders",
+        "requireTlpBanner",
+        "autoFlagWatchlistMatches",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "SocCase": {
+      "title": "SocCase",
+      "description": "TheHive-style cyber incident response case with observables, TLP/PAP handling, responder tasks, and investigation timeline. Strictly restricted to admins.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low"],
+          "maxLength": 16
+        },
+        "tlp": {
+          "type": "string",
+          "enum": ["TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:AMBER+STRICT", "TLP:RED"],
+          "maxLength": 24
+        },
+        "pap": {
+          "type": "string",
+          "enum": ["PAP:WHITE", "PAP:GREEN", "PAP:AMBER", "PAP:RED"],
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "in_progress", "contained", "closed"],
+          "maxLength": 24
+        },
+        "assigneeEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "observables": {
+          "type": "array",
+          "description": "Linked IOC observables (max 25 items)"
+        },
+        "tags": {
+          "type": "array",
+          "description": "Case classification tags (max 12 items)"
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Incident responder playbook tasks (max 20 items)"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "severity",
+        "tlp",
+        "pap",
+        "status",
+        "assigneeEmail",
+        "summary",
+        "observables",
+        "tags",
+        "tasks",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable append-only SOC administrator audit log entry. Never contains secrets or credentials.",
+      "type": "object",
+      "properties": {
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "targetType": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "actorUid",
+        "actorEmail",
+        "action",
+        "targetType",
+        "targetId",
+        "summary",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/site_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteDesignConfig" },
+      "description": "Public UI design and navigation configuration (doc id: 'design'). Read-only to public, writeable only by verified admins."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin accounts keyed by Firebase UID. Restricted strictly to admins."
+    },
+    "/ioc_rules/{ruleId}": {
+      "schema": { "$ref": "#/entities/IocRule" },
+      "description": "SOC custom IOC blocklist/allowlist/watchlist rules. Strictly restricted to admins."
+    },
+    "/custom_providers/{providerId}": {
+      "schema": { "$ref": "#/entities/CustomProviderDef" },
+      "description": "Custom HTTP Threat Intel API endpoint definitions without secrets. Strictly restricted to admins."
+    },
+    "/custom_fields/{fieldId}": {
+      "schema": { "$ref": "#/entities/CustomConfigField" },
+      "description": "Dynamic administrator configuration fields without plaintext secrets. Strictly restricted to admins."
+    },
+    "/team_policies/{policyId}": {
+      "schema": { "$ref": "#/entities/TeamPolicy" },
+      "description": "SOC security and telemetry policy settings (doc id: 'default'). Strictly restricted to admins."
+    },
+    "/soc_cases/{caseId}": {
+      "schema": { "$ref": "#/entities/SocCase" },
+      "description": "TheHive cyber incident cases, observables, and responder tasks. Strictly restricted to admins."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable append-only SOC administrative audit trail. Create/read only for admins; update/delete always denied."
+    }
+  }
+}

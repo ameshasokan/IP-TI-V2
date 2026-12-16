@@ -1,3 +1,9 @@
+import type {
+  AppliedCustomField,
+  CustomProviderExecutionResult,
+  IocMatchHit,
+} from './admin';
+
 export type ThreatVerdictLevel =
   | 'clean'
   | 'benign_service'
@@ -274,6 +280,10 @@ export interface IpIntelligenceReport {
   vulnerabilities: VulnerabilityEntry[];
   threatReports: ThreatIntelReports;
   sources: SourceStatus[];
+  // Strictly populated only when the caller holds a verified Admin session
+  iocMatches?: IocMatchHit[];
+  customProviderResults?: CustomProviderExecutionResult[];
+  customFieldsApplied?: AppliedCustomField[];
 }
 
 export interface LookupHistoryItem {

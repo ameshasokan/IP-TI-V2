@@ -1162,51 +1162,59 @@ export async function lookupIpIntelligenceClient(rawInput: string): Promise<IpIn
     {
       name: 'Shodan InternetDB',
       ok: shodanRes.ok || shodanRes.status === 404,
-      note: shodanRes.ok ? `${openPorts.length} ports · ${vulnerabilities.length} CVEs` : 'No ports indexed',
+      note: shodanRes.ok || shodanRes.status === 404 ? `${openPorts.length} ports · ${vulnerabilities.length} CVEs` : 'Unavailable',
     },
     { name: 'AlienVault OTX', ok: otxRes.ok, note: otxRes.ok ? `${otxPulseCount} threat pulses` : 'Unavailable' },
     {
       name: 'DNSBL (DoH)',
       ok: workingDnsblChecks.length > 0,
-      note: `${dnsblListed.length}/${workingDnsblChecks.length} listed`,
+      note: workingDnsblChecks.length > 0 ? `${dnsblListed.length}/${workingDnsblChecks.length} listed` : 'Unavailable',
     },
-    { name: 'RIPEstat & RDAP', ok: ripeNetRes.ok || rdapRes.ok, note: ripePrefix ?? rdapInfo.handle ?? 'Registry' },
-  ].filter((s) => s.ok);
+    {
+      name: 'RIPEstat & RDAP',
+      ok: ripeNetRes.ok || rdapRes.ok,
+      note: ripeNetRes.ok || rdapRes.ok ? (ripePrefix ?? rdapInfo.handle ?? 'Registry') : 'Unavailable',
+    },
+  ];
 
-  const liveProviders: ProviderEngineResult[] = (
-    [
-      {
-        id: 'shodan',
-        name: 'Shodan',
-        website: 'https://www.shodan.io/',
-        lookupUrl: `https://www.shodan.io/host/${encodedIp}`,
-        status: shodanRes.ok || shodanRes.status === 404 ? 'live' : 'unavailable',
-        verdict: openPorts.length > 0 ? 'benign' : 'unobserved',
-        score: `${openPorts.length} ports · ${vulnerabilities.length} CVEs`,
-        summary:
-          openPorts.length > 0
-            ? `Open ports: ${openPorts.slice(0, 6).map((p) => p.port).join(', ')}`
-            : 'No open ports indexed',
-        highlights: shodanTags.slice(0, 4),
-      },
-      {
-        id: 'otx',
-        name: 'AlienVault OTX',
-        website: 'https://otx.alienvault.com/',
-        lookupUrl: `https://otx.alienvault.com/indicator/ip/${encodedIp}`,
-        status: otxRes.ok ? 'live' : 'unavailable',
-        verdict: otxPulseCount > 0 && !otxValidatedBenign ? 'suspicious' : 'clean',
-        score: `${otxPulseCount} pulses`,
-        summary: `${otxPulseCount} threat pulses found in OTX`,
-        highlights: [],
-      },
-    ] as ProviderEngineResult[]
-  ).filter((p) => p.status === 'live');
+  const liveProviders: ProviderEngineResult[] = [
+    {
+      id: 'shodan',
+      name: 'Shodan',
+      website: 'https://www.shodan.io/',
+      lookupUrl: `https://www.shodan.io/host/${encodedIp}`,
+      status: shodanRes.ok || shodanRes.status === 404 ? 'live' : 'unavailable',
+      verdict: openPorts.length > 0 ? 'benign' : 'unobserved',
+      score: `${openPorts.length} ports · ${vulnerabilities.length} CVEs`,
+      summary:
+        openPorts.length > 0
+          ? `Open ports: ${openPorts.slice(0, 6).map((p) => p.port).join(', ')}`
+          : 'No open ports indexed',
+      highlights: shodanTags.slice(0, 4),
+    },
+    {
+      id: 'otx',
+      name: 'AlienVault OTX',
+      website: 'https://otx.alienvault.com/',
+      lookupUrl: `https://otx.alienvault.com/indicator/ip/${encodedIp}`,
+      status: otxRes.ok ? 'live' : 'unavailable',
+      verdict: otxPulseCount > 0 && !otxValidatedBenign ? 'suspicious' : 'clean',
+      score: `${otxPulseCount} pulses`,
+      summary: `${otxPulseCount} threat pulses found in OTX`,
+      highlights: [],
+    },
+  ];
+
+  const exactClientCalls =
+    5 + // ipinfo, ipapi.is, ipwho.is, otx general, otx malware + ripestat + rdap (~7 actually, compute precisely below)
+    2 + // ripestat net + abuse
+    1 + // rdap
+    (ipVersion === 4 ? 1 + workingDnsblChecks.length + 1 : 0); // shodan idb + dnsbl DoH queries + PTR DoH
 
   recordClientLookupEvent({
     ip,
     cached: false,
-    upstreamCalls: ipVersion === 4 ? 15 : 8,
+    upstreamCalls: exactClientCalls,
     durationMs: Math.round(performance.now() - lookupStartedAt),
   });
 

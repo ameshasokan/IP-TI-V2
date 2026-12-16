@@ -4,16 +4,26 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  classifyReservedIp,
-  getActiveCacheEntryCount,
-  lookupIpIntelligence,
-  lookupIpIntelligenceBatch,
-} from './server/ipIntelligence.ts';
+  applyAdminSecretsMutation,
+  executeSingleCustomProvider,
+  getAdminStatusSnapshot,
+  syncAdminConfigurationState,
+} from './server/adminState.ts';
 import {
   getApiUsageSnapshot,
   probeLiveProviderQuotas,
   resetUsageCounters,
 } from './server/apiUsage.ts';
+import { analyzeIocIndicator, lookupCveDetails } from './server/cveAndIocIntel.ts';
+import { verifyFirebaseAdminToken } from './server/firebaseAuth.ts';
+import {
+  classifyReservedIp,
+  clearLookupCache,
+  getActiveCacheEntryCount,
+  lookupIpIntelligence,
+  lookupIpIntelligenceBatch,
+} from './server/ipIntelligence.ts';
+import type { CustomProviderRecord } from './src/types/admin.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -239,19 +249,22 @@ async function startServer() {
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '16kb' }));
+  app.use(express.json({ limit: '64kb' }));
 
-  // Comprehensive HTTP security headers + CSP (compatible with AI Studio preview iframe)
+  // Comprehensive HTTP security headers + CSP (compatible with AI Studio preview iframe & Firebase Auth popup)
   app.use((req, res, next) => {
-    const scriptSrc = IS_PRODUCTION ? "'self'" : "'self' 'unsafe-inline'";
+    const scriptSrc = IS_PRODUCTION
+      ? "'self' https://apis.google.com"
+      : "'self' 'unsafe-inline' https://apis.google.com";
     const devWsSrc = IS_PRODUCTION ? '' : ' ws: wss:';
     const csp = [
       "default-src 'self'",
       `script-src ${scriptSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: blob:",
-      `connect-src 'self'${devWsSrc} https://api.ipify.org https://ipinfo.io https://ipwho.is https://dns.google https://api.ipapi.is https://internetdb.shodan.io https://otx.alienvault.com https://stat.ripe.net https://rdap.arin.net`,
+      "img-src 'self' data: blob: https://*.googleusercontent.com",
+      `connect-src 'self'${devWsSrc} https://api.ipify.org https://ipinfo.io https://ipwho.is https://dns.google https://api.ipapi.is https://internetdb.shodan.io https://otx.alienvault.com https://stat.ripe.net https://rdap.arin.net https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.firebaseio.com https://accounts.google.com https://cvedb.shodan.io https://api.first.org`,
+      "frame-src 'self' https://ai-studio-applet-webapp-38869.firebaseapp.com https://accounts.google.com",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
@@ -265,7 +278,7 @@ async function startServer() {
       'Permissions-Policy',
       'geolocation=(), camera=(), microphone=(), payment=(), usb=(), interest-cohort=()'
     );
-    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Origin-Agent-Cluster', '?1');
     res.setHeader('X-DNS-Prefetch-Control', 'off');
@@ -312,8 +325,11 @@ async function startServer() {
         return res.status(403).json({ error: 'Cross-origin API access is not allowed.' });
       }
       res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, X-Requested-With');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Accept, Authorization, X-Requested-With'
+      );
       res.setHeader('Access-Control-Max-Age', '600');
     }
 
@@ -398,7 +414,10 @@ async function startServer() {
     }
 
     try {
-      const report = await lookupIpIntelligence(rawTarget, refresh);
+      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+      const report = await lookupIpIntelligence(rawTarget, refresh, {
+        isVerifiedAdmin: adminSession !== null,
+      });
       return res.json(report);
     } catch (err) {
       const message =
@@ -466,10 +485,62 @@ async function startServer() {
     }
 
     try {
-      const batchResult = await lookupIpIntelligenceBatch(cleanedTargets, refresh, 4);
+      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+      const batchResult = await lookupIpIntelligenceBatch(cleanedTargets, refresh, 4, {
+        isVerifiedAdmin: adminSession !== null,
+      });
       return res.json(batchResult);
     } catch {
       return res.status(500).json({ error: 'Unable to complete batch intelligence lookup.' });
+    }
+  });
+
+  // Live CVE & EPSS vulnerability enrichment (Nessus/Vuln Intelligence)
+  app.get('/api/ti/cve', async (req, res) => {
+    const rate = lookupRateLimit(getClientRateKey(req));
+    applyRateHeaders(res, rate);
+    if (!rate.allowed) {
+      return res.status(429).json({ error: 'Too many vulnerability intelligence requests.' });
+    }
+    const rawIds = typeof req.query.ids === 'string' ? req.query.ids : typeof req.query.id === 'string' ? req.query.id : '';
+    const ids = rawIds
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+    if (ids.length === 0) {
+      return res.status(400).json({ error: 'Provide one or more valid CVE IDs.' });
+    }
+    try {
+      const vulnerabilities = await lookupCveDetails(ids);
+      return res.json({ vulnerabilities });
+    } catch {
+      return res.status(500).json({ error: 'Unable to retrieve CVE vulnerability metadata.' });
+    }
+  });
+
+  // Multi-IOC reputation analysis (VirusTotal + OTX + DoH for File Hashes, URLs, and Domains)
+  app.post('/api/ti/ioc', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site IOC analysis requests are not allowed.' });
+    }
+    const rate = batchRateLimit(getClientRateKey(req));
+    applyRateHeaders(res, rate);
+    if (!rate.allowed) {
+      return res.status(429).json({ error: 'Too many IOC analysis requests. Try again shortly.' });
+    }
+    const body = req.body as { indicator?: unknown } | undefined;
+    const indicator = typeof body?.indicator === 'string' ? body.indicator.trim() : '';
+    if (!indicator) {
+      return res.status(400).json({ error: 'Provide a file hash (MD5/SHA1/SHA256), domain, or URL.' });
+    }
+    try {
+      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+      const report = await analyzeIocIndicator(indicator, adminSession !== null);
+      return res.json(report);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to analyze indicator.';
+      return res.status(400).json({ error: message });
     }
   });
 
@@ -487,13 +558,17 @@ async function startServer() {
     }
 
     try {
+      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
       if (shouldProbe) {
         const probeRate = usageProbeRateLimit(clientKey);
         if (probeRate.allowed) {
           await probeLiveProviderQuotas();
         }
       }
-      const snapshot = await getApiUsageSnapshot(getActiveCacheEntryCount());
+      const snapshot = await getApiUsageSnapshot(
+        getActiveCacheEntryCount(),
+        adminSession !== null
+      );
       return res.json(snapshot);
     } catch {
       return res.status(500).json({ error: 'Unable to retrieve API usage telemetry.' });
@@ -510,12 +585,129 @@ async function startServer() {
       return res.status(429).json({ error: 'Too many reset requests. Try again shortly.' });
     }
     try {
+      const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
       await resetUsageCounters();
-      const snapshot = await getApiUsageSnapshot(getActiveCacheEntryCount());
+      const snapshot = await getApiUsageSnapshot(
+        getActiveCacheEntryCount(),
+        adminSession !== null
+      );
       return res.json(snapshot);
     } catch {
       return res.status(500).json({ error: 'Unable to reset API usage counters.' });
     }
+  });
+
+  // Strictly verified Admin Console API routes (zero plaintext secrets returned)
+  app.get('/api/admin/status', async (req, res) => {
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    return res.json(getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()));
+  });
+
+  app.post('/api/admin/secrets', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    try {
+      const body = (req.body ?? {}) as {
+        builtInKeys?: Record<string, string | null>;
+        customProviderSecrets?: Record<string, string | null>;
+        customFieldSecrets?: Record<string, string | null>;
+      };
+      const result = applyAdminSecretsMutation(body);
+      return res.json({
+        ...result,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to update secret vault.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/sync', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    try {
+      const body = (req.body ?? {}) as {
+        policy?: Record<string, unknown>;
+        iocRules?: unknown[];
+        customProviders?: unknown[];
+        customFields?: unknown[];
+        admins?: unknown[];
+      };
+      await syncAdminConfigurationState(body);
+      return res.json({
+        ok: true,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch {
+      return res.status(400).json({ error: 'Invalid admin configuration payload.' });
+    }
+  });
+
+  app.post('/api/admin/test-provider', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    const body = (req.body ?? {}) as {
+      provider?: CustomProviderRecord;
+      testIp?: string;
+      overrideSecret?: string;
+    };
+    if (!body.provider || typeof body.provider.urlTemplate !== 'string') {
+      return res.status(400).json({ error: 'Provider definition is required.' });
+    }
+    const testIp =
+      typeof body.testIp === 'string' && body.testIp.trim() ? body.testIp.trim() : '1.1.1.1';
+    try {
+      const result = await executeSingleCustomProvider(
+        body.provider,
+        testIp,
+        typeof body.overrideSecret === 'string' ? body.overrideSecret : undefined
+      );
+      return res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Custom provider test failed.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/admin/cache/clear', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    const cleared = clearLookupCache();
+    return res.json({ ok: true, cleared });
   });
 
   // Never let unmatched /api/* routes fall through to SPA HTML

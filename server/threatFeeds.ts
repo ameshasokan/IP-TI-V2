@@ -136,27 +136,31 @@ async function loadFeeds(): Promise<FeedCacheState> {
   return feedCache;
 }
 
-export async function getThreatFeeds(): Promise<FeedCacheState> {
+export async function getThreatFeeds(): Promise<{ feeds: FeedCacheState; fetchedCount: number }> {
   if (feedCache && Date.now() - feedCache.loadedAt < FEED_TTL_MS) {
-    return feedCache;
+    return { feeds: feedCache, fetchedCount: 0 };
   }
+  const shouldCount = !inflightLoad;
   if (!inflightLoad) {
     inflightLoad = loadFeeds().finally(() => {
       inflightLoad = null;
     });
   }
-  return inflightLoad;
+  const feeds = await inflightLoad;
+  return { feeds, fetchedCount: shouldCount ? 2 : 0 };
 }
 
 export async function checkLocalThreatFeeds(ip: string, ipVersion: 4 | 6): Promise<{
   cinsArmy: { listed: boolean; feedLoaded: boolean };
   feodoTracker: { listed: boolean; malware: string | null; status: string | null; feedLoaded: boolean };
+  feedsFetchedCount: number;
 }> {
-  const feeds = await getThreatFeeds();
+  const { feeds, fetchedCount } = await getThreatFeeds();
   if (ipVersion !== 4) {
     return {
       cinsArmy: { listed: false, feedLoaded: feeds.cinsBadGuys.size > 0 },
       feodoTracker: { listed: false, malware: null, status: null, feedLoaded: feeds.feodoMap.size > 0 },
+      feedsFetchedCount: fetchedCount,
     };
   }
 
@@ -173,5 +177,6 @@ export async function checkLocalThreatFeeds(ip: string, ipVersion: 4 | 6): Promi
       status: feodoHit?.status ?? null,
       feedLoaded: feeds.feodoMap.size > 0,
     },
+    feedsFetchedCount: fetchedCount,
   };
 }

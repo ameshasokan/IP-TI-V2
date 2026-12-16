@@ -153,6 +153,8 @@ export function PrivacyReputationPanel({
         ? 'Skipped (Private IP)'
         : vtProvider?.status === 'live'
         ? vtProvider.score ?? vtProvider.summary
+        : vtProvider?.status === 'needs_key'
+        ? 'Needs API Key'
         : 'Unavailable',
       tone: isPrivateOrReserved ? 'neutral' : vtTone,
     },
@@ -162,6 +164,8 @@ export function PrivacyReputationPanel({
         ? 'Skipped (Private IP)'
         : abuseProvider?.status === 'live'
         ? abuseProvider.score ?? abuseProvider.summary
+        : abuseProvider?.status === 'needs_key'
+        ? 'Needs API Key'
         : 'Unavailable',
       tone: isPrivateOrReserved ? 'neutral' : abuseTone,
     },
