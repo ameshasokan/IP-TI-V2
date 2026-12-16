@@ -2,7 +2,7 @@
   "entities": {
     "SiteDesignConfig": {
       "title": "SiteDesignConfig",
-      "description": "Public UI customization settings for branding, navigation tabs, theme accent, TLP banner, and sample lookup targets. Must never contain secrets or PII.",
+      "description": "Public WordPress-style UI customization settings for branding, editable button/copy labels, custom blocks/fields, navigation tabs, theme accent, and sample lookup targets. Must never contain secrets or PII.",
       "type": "object",
       "properties": {
         "brandName": {
@@ -16,11 +16,6 @@
         "accentPreset": {
           "type": "string",
           "enum": ["obsidian", "cobalt", "emerald", "amber", "crimson"],
-          "maxLength": 24
-        },
-        "tlpLevel": {
-          "type": "string",
-          "enum": ["TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:AMBER+STRICT", "TLP:RED"],
           "maxLength": 24
         },
         "announcementText": {
@@ -41,6 +36,18 @@
           "type": "array",
           "description": "Ordered list of quick-test sample IP targets (max 8 items)"
         },
+        "uiLabels": {
+          "type": "object",
+          "description": "Editable UI button names, placeholders, headings, and footer text"
+        },
+        "uiStyle": {
+          "type": "object",
+          "description": "Customizable brand logo icon, button icons, primary/header button hex colors, text colors, and corner radius"
+        },
+        "customElements": {
+          "type": "array",
+          "description": "Ordered WordPress-style custom UI blocks and fields (max 16 items)"
+        },
         "updatedByUid": {
           "type": "string",
           "maxLength": 128,
@@ -55,12 +62,14 @@
         "brandName",
         "brandSubtitle",
         "accentPreset",
-        "tlpLevel",
         "announcementText",
         "showAnnouncementBanner",
         "showTelemetryRibbon",
         "navTabs",
         "sampleTargets",
+        "uiLabels",
+        "uiStyle",
+        "customElements",
         "updatedByUid",
         "updatedAt"
       ]

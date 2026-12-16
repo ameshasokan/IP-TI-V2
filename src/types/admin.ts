@@ -35,16 +35,126 @@ export interface SampleTargetConfig {
   tag: string;
 }
 
+export interface SiteUiLabels {
+  searchButtonLabel: string;
+  myIpButtonLabel: string;
+  samplesButtonLabel: string;
+  exportJsonButtonLabel: string;
+  exportCsvButtonLabel: string;
+  copyMarkdownButtonLabel: string;
+  refreshButtonLabel: string;
+  adminButtonLabel: string;
+  jsonToggleLabel: string;
+  searchPlaceholder: string;
+  emptyStateHeading: string;
+  emptyStateBody: string;
+  footerText: string;
+}
+
+export type CustomUiElementType =
+  | 'callout'
+  | 'button_link'
+  | 'metric_card'
+  | 'info_field'
+  | 'heading_text'
+  | 'input_field';
+
+export type CustomUiElementPlacement =
+  | 'top_bar'
+  | 'home_empty'
+  | 'report_top'
+  | 'report_bottom'
+  | 'sidebar'
+  | 'footer';
+
+export type CustomUiElementTone =
+  | 'neutral'
+  | 'accent'
+  | 'info'
+  | 'success'
+  | 'warning'
+  | 'danger';
+
+export type UiIconName =
+  | 'crosshair'
+  | 'shield'
+  | 'shield_check'
+  | 'shield_alert'
+  | 'radar'
+  | 'globe'
+  | 'activity'
+  | 'terminal'
+  | 'lock'
+  | 'key'
+  | 'eye'
+  | 'flame'
+  | 'cpu'
+  | 'zap'
+  | 'layers'
+  | 'server'
+  | 'search'
+  | 'locate'
+  | 'download'
+  | 'refresh'
+  | 'copy'
+  | 'spreadsheet'
+  | 'compass'
+  | 'bell'
+  | 'bookmark'
+  | 'sparkles'
+  | 'link'
+  | 'external'
+  | 'info'
+  | 'check'
+  | 'warning'
+  | 'alert'
+  | 'none';
+
+export type ButtonRadiusPreset = 'none' | 'sm' | 'md' | 'lg' | 'full';
+
+export interface SiteUiStyle {
+  brandIcon: UiIconName;
+  searchButtonIcon: UiIconName;
+  myIpButtonIcon: UiIconName;
+  exportJsonButtonIcon: UiIconName;
+  adminButtonIcon: UiIconName;
+  refreshButtonIcon: UiIconName;
+  copyMarkdownButtonIcon: UiIconName;
+  exportCsvButtonIcon: UiIconName;
+  primaryButtonColor: string;
+  primaryButtonTextColor: string;
+  headerActionColor: string;
+  headerActionTextColor: string;
+  buttonRadius: ButtonRadiusPreset;
+}
+
+export interface CustomUiElement {
+  id: string;
+  type: CustomUiElementType;
+  placement: CustomUiElementPlacement;
+  title: string;
+  content: string;
+  actionLabel: string;
+  actionUrl: string;
+  tone: CustomUiElementTone;
+  icon?: UiIconName;
+  buttonColor?: string;
+  visible: boolean;
+  order: number;
+}
+
 export interface SiteDesignConfig {
   brandName: string;
   brandSubtitle: string;
   accentPreset: AccentPreset;
-  tlpLevel: TlpLevel;
   announcementText: string;
   showAnnouncementBanner: boolean;
   showTelemetryRibbon: boolean;
   navTabs: NavTabConfig[];
   sampleTargets: SampleTargetConfig[];
+  uiLabels: SiteUiLabels;
+  uiStyle: SiteUiStyle;
+  customElements: CustomUiElement[];
   updatedByUid?: string;
   updatedAt?: string;
 }

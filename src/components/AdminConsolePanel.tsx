@@ -4,9 +4,11 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  Blocks,
   Check,
   CheckCircle2,
   Copy,
+  CopyPlus,
   Database,
   Eye,
   EyeOff,
@@ -17,6 +19,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Palette,
   Plus,
   RefreshCw,
   Save,
@@ -24,8 +27,16 @@ import {
   ShieldCheck,
   Sliders,
   Trash2,
+  Type,
   Users,
 } from 'lucide-react';
+import { CustomUiElements } from './CustomUiElements';
+import {
+  BUTTON_COLOR_PRESETS,
+  BUTTON_RADIUS_MAP,
+  renderUiIcon,
+  UiIconPicker,
+} from './UiIconPicker';
 import { signInWithGooglePopup, signOutFirebase } from '../firebase';
 import {
   deleteAdminUserViaServer,
@@ -53,6 +64,8 @@ import {
   createIocRule,
   DEFAULT_NAV_TABS,
   DEFAULT_SITE_DESIGN,
+  DEFAULT_UI_LABELS,
+  DEFAULT_UI_STYLE,
   deleteAdminRecord,
   deleteCustomField,
   deleteCustomProvider,
@@ -69,6 +82,7 @@ import type {
   AdminStatusResponse,
   AdminUserRecord,
   AuditLogRecord,
+  ButtonRadiusPreset,
   CustomConfigFieldRecord,
   CustomFieldSection,
   CustomFieldType,
@@ -76,13 +90,20 @@ import type {
   CustomProviderCategory,
   CustomProviderExecutionResult,
   CustomProviderRecord,
+  CustomUiElement,
+  CustomUiElementPlacement,
+  CustomUiElementTone,
+  CustomUiElementType,
   IocAction,
   IocIndicatorType,
   IocRuleRecord,
   IocSeverity,
   SiteDesignConfig,
+  SiteUiLabels,
+  SiteUiStyle,
   TeamPolicyRecord,
   TlpLevel,
+  UiIconName,
 } from '../types/admin';
 import {
   formatDateTimeUtc,
@@ -147,13 +168,169 @@ export function AdminConsolePanel({
   const [admins, setAdmins] = useState<AdminUserRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
 
-  // 1. Design draft state
-  const [designDraft, setDesignDraft] = useState<SiteDesignConfig>(siteDesign);
+  // 1. Design draft state (WordPress-style Customizer & Block Builder)
+  const [designDraft, setDesignDraft] = useState<SiteDesignConfig>(() => ({
+    ...siteDesign,
+    uiLabels: { ...DEFAULT_UI_LABELS, ...(siteDesign.uiLabels ?? {}) },
+    uiStyle: { ...DEFAULT_UI_STYLE, ...(siteDesign.uiStyle ?? {}) },
+    customElements: Array.isArray(siteDesign.customElements) ? siteDesign.customElements : [],
+  }));
+  const [designSection, setDesignSection] = useState<
+    'identity' | 'style' | 'labels' | 'blocks' | 'menus'
+  >('identity');
   const [savingDesign, setSavingDesign] = useState(false);
 
   useEffect(() => {
-    setDesignDraft(siteDesign);
+    setDesignDraft({
+      ...siteDesign,
+      uiLabels: { ...DEFAULT_UI_LABELS, ...(siteDesign.uiLabels ?? {}) },
+      uiStyle: { ...DEFAULT_UI_STYLE, ...(siteDesign.uiStyle ?? {}) },
+      customElements: Array.isArray(siteDesign.customElements) ? siteDesign.customElements : [],
+    });
   }, [siteDesign]);
+
+  const updateUiLabel = (key: keyof SiteUiLabels, value: string) => {
+    setDesignDraft((prev) => ({
+      ...prev,
+      uiLabels: {
+        ...DEFAULT_UI_LABELS,
+        ...(prev.uiLabels ?? {}),
+        [key]: value,
+      },
+    }));
+  };
+
+  const updateUiStyle = <K extends keyof SiteUiStyle>(key: K, value: SiteUiStyle[K]) => {
+    setDesignDraft((prev) => ({
+      ...prev,
+      uiStyle: {
+        ...DEFAULT_UI_STYLE,
+        ...(prev.uiStyle ?? {}),
+        [key]: value,
+      },
+    }));
+  };
+
+  const addCustomBlock = (type: CustomUiElementType) => {
+    const presets: Record<CustomUiElementType, Omit<CustomUiElement, 'id' | 'order'>> = {
+      callout: {
+        type: 'callout',
+        placement: 'report_top',
+        title: 'Analyst Notice',
+        content: 'Escalation instructions or shift update for the team.',
+        actionLabel: 'Open Playbook',
+        actionUrl: '#incident_osint',
+        tone: 'info',
+        visible: true,
+      },
+      button_link: {
+        type: 'button_link',
+        placement: 'report_top',
+        title: 'Quick Action',
+        content: 'Jump directly to your internal runbook or dashboard.',
+        actionLabel: 'Open Link',
+        actionUrl: 'https://example.com',
+        tone: 'accent',
+        visible: true,
+      },
+      metric_card: {
+        type: 'metric_card',
+        placement: 'home_empty',
+        title: 'SLA Target',
+        content: '< 15 min',
+        actionLabel: '',
+        actionUrl: '',
+        tone: 'neutral',
+        visible: true,
+      },
+      info_field: {
+        type: 'info_field',
+        placement: 'report_bottom',
+        title: 'SOC Owner',
+        content: 'Tier-2 Threat Response',
+        actionLabel: '',
+        actionUrl: '',
+        tone: 'neutral',
+        visible: true,
+      },
+      heading_text: {
+        type: 'heading_text',
+        placement: 'home_empty',
+        title: 'Investigation Guidelines',
+        content: 'Verify ASN ownership, DNSBL hits, and historical exposure before blocking.',
+        actionLabel: '',
+        actionUrl: '',
+        tone: 'neutral',
+        visible: true,
+      },
+      input_field: {
+        type: 'input_field',
+        placement: 'sidebar',
+        title: 'Shift Ticket ID',
+        content: 'e.g. INC-2026-0412',
+        actionLabel: '',
+        actionUrl: '',
+        tone: 'neutral',
+        visible: true,
+      },
+    };
+    setDesignDraft((prev) => {
+      const existing = prev.customElements ?? [];
+      if (existing.length >= 16) return prev;
+      const newBlock: CustomUiElement = {
+        ...presets[type],
+        id: `el_${Date.now().toString(36)}_${existing.length + 1}`,
+        order: existing.length,
+      };
+      return { ...prev, customElements: [...existing, newBlock] };
+    });
+  };
+
+  const updateCustomBlock = (id: string, patch: Partial<CustomUiElement>) => {
+    setDesignDraft((prev) => ({
+      ...prev,
+      customElements: (prev.customElements ?? []).map((el) =>
+        el.id === id ? { ...el, ...patch } : el
+      ),
+    }));
+  };
+
+  const moveCustomBlock = (idx: number, direction: -1 | 1) => {
+    setDesignDraft((prev) => {
+      const sorted = [...(prev.customElements ?? [])].sort((a, b) => a.order - b.order);
+      const targetIdx = idx + direction;
+      if (targetIdx < 0 || targetIdx >= sorted.length) return prev;
+      const [item] = sorted.splice(idx, 1);
+      sorted.splice(targetIdx, 0, item);
+      return {
+        ...prev,
+        customElements: sorted.map((el, i) => ({ ...el, order: i })),
+      };
+    });
+  };
+
+  const duplicateCustomBlock = (el: CustomUiElement) => {
+    setDesignDraft((prev) => {
+      const existing = prev.customElements ?? [];
+      if (existing.length >= 16) return prev;
+      const copy: CustomUiElement = {
+        ...el,
+        id: `el_${Date.now().toString(36)}_${existing.length + 1}`,
+        title: `${el.title || 'Block'} (Copy)`.slice(0, 80),
+        order: existing.length,
+      };
+      return { ...prev, customElements: [...existing, copy] };
+    });
+  };
+
+  const removeCustomBlock = (id: string) => {
+    setDesignDraft((prev) => ({
+      ...prev,
+      customElements: (prev.customElements ?? [])
+        .filter((el) => el.id !== id)
+        .map((el, i) => ({ ...el, order: i })),
+    }));
+  };
 
   // 2. Built-in API key write-only inputs
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
@@ -343,7 +520,7 @@ export function AdminConsolePanel({
         action: 'UPDATE_SITE_DESIGN',
         targetType: 'site_settings',
         targetId: 'design',
-        summary: `Updated site branding (${designDraft.brandName}), accent (${designDraft.accentPreset}), TLP (${designDraft.tlpLevel}) & nav order`,
+        summary: `Updated site branding (${designDraft.brandName}), accent (${designDraft.accentPreset}), ${designDraft.customElements.length} custom blocks & UI labels`,
       }).catch(() => {});
     } catch (err) {
       reportError(err, 'Failed to save design settings.');
@@ -905,7 +1082,7 @@ export function AdminConsolePanel({
       <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
         {(
           [
-            ['design', 'Design & Nav', LayoutTemplate],
+            ['design', 'Appearance & Builder', LayoutTemplate],
             ['apis', 'API Keys & Custom APIs', KeyRound],
             ['fields', 'Custom Fields', Sliders],
             ['soc', 'IOC Watchlists & Policy', ShieldAlert],
@@ -957,19 +1134,26 @@ export function AdminConsolePanel({
           onSubmit={handleSaveDesign}
           className="rounded-xl border border-slate-200/90 dark:border-zinc-800/80 bg-white dark:bg-[#0A0A0C] overflow-hidden"
         >
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] flex items-center justify-between gap-2">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
-                Branding, Theme, TLP Banner &amp; Navigation Layout
+                WordPress-Style UI Customizer &amp; Block Builder
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                Changes apply immediately across the active workspace runtime.
+                Customize branding, button names, text copy, menus, and add custom blocks or fields anywhere in the app.
               </p>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setDesignDraft(DEFAULT_SITE_DESIGN)}
+                onClick={() =>
+                  setDesignDraft({
+                    ...DEFAULT_SITE_DESIGN,
+                    uiLabels: { ...DEFAULT_UI_LABELS },
+                    uiStyle: { ...DEFAULT_UI_STYLE },
+                    customElements: [],
+                  })
+                }
                 className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-900 cursor-pointer"
               >
                 Reset Defaults
@@ -977,121 +1161,966 @@ export function AdminConsolePanel({
               <button
                 type="submit"
                 disabled={savingDesign}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 text-white text-xs font-medium cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 text-white text-xs font-medium cursor-pointer disabled:opacity-60"
               >
                 {savingDesign ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                <span>Save Layout</span>
+                <span>Publish Changes</span>
               </button>
             </div>
           </div>
 
+          {/* WordPress-style inner section tabs */}
+          <div className="px-4 py-2 border-b border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/50 dark:bg-[#070709] flex items-center gap-1.5 overflow-x-auto">
+            {(
+              [
+                ['identity', 'Identity & Banner', LayoutTemplate],
+                ['style', 'Icons & Colors', Palette],
+                ['labels', 'Buttons & Text', Type],
+                ['blocks', `Block & Field Builder (${(designDraft.customElements ?? []).length})`, Blocks],
+                ['menus', 'Menus & Targets', Sliders],
+              ] as Array<
+                ['identity' | 'style' | 'labels' | 'blocks' | 'menus', string, typeof LayoutTemplate]
+              >
+            ).map(([secId, secLabel, SecIcon]) => (
+              <button
+                key={secId}
+                type="button"
+                onClick={() => setDesignSection(secId)}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  designSection === secId
+                    ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 border border-slate-200 dark:border-zinc-700 shadow-xs'
+                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 border border-transparent'
+                }`}
+              >
+                <SecIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{secLabel}</span>
+              </button>
+            ))}
+          </div>
+
           <div className="p-4 space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              <label className="block space-y-1">
-                <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
-                  Workspace Brand Title
-                </span>
-                <input
-                  type="text"
-                  value={designDraft.brandName}
-                  onChange={(e) => setDesignDraft((p) => ({ ...p, brandName: e.target.value }))}
-                  className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+            {designSection === 'identity' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                      Workspace Brand Title
+                    </span>
+                    <input
+                      type="text"
+                      value={designDraft.brandName}
+                      onChange={(e) => setDesignDraft((p) => ({ ...p, brandName: e.target.value }))}
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                      Theme Accent Color
+                    </span>
+                    <select
+                      value={designDraft.accentPreset}
+                      onChange={(e) =>
+                        setDesignDraft((p) => ({ ...p, accentPreset: e.target.value as AccentPreset }))
+                      }
+                      className="w-full h-9 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                    >
+                      <option value="obsidian">Obsidian Sky (Default)</option>
+                      <option value="cobalt">Cobalt Blue</option>
+                      <option value="emerald">Emerald Matrix</option>
+                      <option value="amber">Amber Sentinel</option>
+                      <option value="crimson">Crimson Red Team</option>
+                    </select>
+                  </label>
+
+                  <label className="md:col-span-2 block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                      Workspace Subtitle / Document Meta Description
+                    </span>
+                    <input
+                      type="text"
+                      value={designDraft.brandSubtitle}
+                      onChange={(e) =>
+                        setDesignDraft((p) => ({ ...p, brandSubtitle: e.target.value }))
+                      }
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                    />
+                  </label>
+
+                  <label className="md:col-span-2 block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                      Operational Announcement Banner
+                    </span>
+                    <input
+                      type="text"
+                      value={designDraft.announcementText}
+                      onChange={(e) =>
+                        setDesignDraft((p) => ({ ...p, announcementText: e.target.value }))
+                      }
+                      placeholder="Optional notice displayed directly below the header..."
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                    />
+                  </label>
+
+                  <label className="md:col-span-2 block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                      Custom Footer Text (leave blank to hide footer)
+                    </span>
+                    <input
+                      type="text"
+                      value={designDraft.uiLabels?.footerText ?? ''}
+                      onChange={(e) => updateUiLabel('footerText', e.target.value)}
+                      placeholder="e.g. © 2026 Security Operations Center · Internal Threat Portal"
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-5 text-xs pt-1">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={designDraft.showAnnouncementBanner}
+                      onChange={(e) =>
+                        setDesignDraft((p) => ({ ...p, showAnnouncementBanner: e.target.checked }))
+                      }
+                    />
+                    <span>Show Announcement Banner</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={designDraft.showTelemetryRibbon}
+                      onChange={(e) =>
+                        setDesignDraft((p) => ({ ...p, showTelemetryRibbon: e.target.checked }))
+                      }
+                    />
+                    <span>Show Live Source Telemetry Counter in Hero</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {designSection === 'style' && (
+              <div className="space-y-5">
+                {/* Live Icon & Button Style Preview */}
+                <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/70 dark:bg-[#060709] p-4 space-y-3">
+                  <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                    Live Brand Icon &amp; Button Color Preview
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="inline-flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-zinc-100 pr-3 border-r border-slate-200 dark:border-zinc-800">
+                      {renderUiIcon(
+                        designDraft.uiStyle?.brandIcon ?? DEFAULT_UI_STYLE.brandIcon,
+                        'w-4 h-4 text-sky-600 dark:text-sky-400'
+                      )}
+                      <span>{designDraft.brandName}</span>
+                    </span>
+                    <span
+                      style={{
+                        backgroundColor:
+                          designDraft.uiStyle?.primaryButtonColor ??
+                          DEFAULT_UI_STYLE.primaryButtonColor,
+                        color:
+                          designDraft.uiStyle?.primaryButtonTextColor ??
+                          DEFAULT_UI_STYLE.primaryButtonTextColor,
+                        borderRadius:
+                          BUTTON_RADIUS_MAP[
+                            designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius
+                          ],
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-medium"
+                    >
+                      {renderUiIcon(
+                        designDraft.uiStyle?.searchButtonIcon ?? DEFAULT_UI_STYLE.searchButtonIcon,
+                        'w-3.5 h-3.5'
+                      )}
+                      <span>
+                        {designDraft.uiLabels?.searchButtonLabel ||
+                          DEFAULT_UI_LABELS.searchButtonLabel}
+                      </span>
+                    </span>
+                    <span
+                      style={{
+                        backgroundColor:
+                          designDraft.uiStyle?.headerActionColor ??
+                          DEFAULT_UI_STYLE.headerActionColor,
+                        color:
+                          designDraft.uiStyle?.headerActionTextColor ??
+                          DEFAULT_UI_STYLE.headerActionTextColor,
+                        borderRadius:
+                          BUTTON_RADIUS_MAP[
+                            designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius
+                          ],
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-medium"
+                    >
+                      {renderUiIcon(
+                        designDraft.uiStyle?.exportJsonButtonIcon ??
+                          DEFAULT_UI_STYLE.exportJsonButtonIcon,
+                        'w-3.5 h-3.5'
+                      )}
+                      <span>
+                        {designDraft.uiLabels?.exportJsonButtonLabel ||
+                          DEFAULT_UI_LABELS.exportJsonButtonLabel}
+                      </span>
+                    </span>
+                    <span
+                      style={{
+                        borderRadius:
+                          BUTTON_RADIUS_MAP[
+                            designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius
+                          ],
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-3 border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-700 dark:text-zinc-200"
+                    >
+                      {renderUiIcon(
+                        designDraft.uiStyle?.myIpButtonIcon ?? DEFAULT_UI_STYLE.myIpButtonIcon,
+                        'w-3.5 h-3.5'
+                      )}
+                      <span>
+                        {designDraft.uiLabels?.myIpButtonLabel || DEFAULT_UI_LABELS.myIpButtonLabel}
+                      </span>
+                    </span>
+                    <span
+                      style={{
+                        borderRadius:
+                          BUTTON_RADIUS_MAP[
+                            designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius
+                          ],
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-3 border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-700 dark:text-zinc-200"
+                    >
+                      {renderUiIcon(
+                        designDraft.uiStyle?.adminButtonIcon ?? DEFAULT_UI_STYLE.adminButtonIcon,
+                        'w-3.5 h-3.5'
+                      )}
+                      <span>
+                        {designDraft.uiLabels?.adminButtonLabel ||
+                          DEFAULT_UI_LABELS.adminButtonLabel}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Brand Logo Icon Grid */}
+                <UiIconPicker
+                  label="Workspace Brand Logo Icon"
+                  value={designDraft.uiStyle?.brandIcon ?? DEFAULT_UI_STYLE.brandIcon}
+                  onChange={(next) => updateUiStyle('brandIcon', next)}
                 />
-              </label>
 
-              <label className="block space-y-1">
-                <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
-                  Accent Preset
-                </span>
-                <select
-                  value={designDraft.accentPreset}
-                  onChange={(e) =>
-                    setDesignDraft((p) => ({ ...p, accentPreset: e.target.value as AccentPreset }))
-                  }
-                  className="w-full h-9 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
-                >
-                  <option value="obsidian">Obsidian Sky (Default)</option>
-                  <option value="cobalt">Cobalt Blue</option>
-                  <option value="emerald">Emerald Matrix</option>
-                  <option value="amber">Amber Sentinel</option>
-                  <option value="crimson">Crimson Red Team</option>
-                </select>
-              </label>
+                {/* Button Color & Radius Controls */}
+                <div className="pt-4 border-t border-slate-200/80 dark:border-zinc-800/80 space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Primary Search Button Color */}
+                    <div className="space-y-2">
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                        Primary Button Color (Search)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {BUTTON_COLOR_PRESETS.map((preset) => (
+                          <button
+                            key={`pri-${preset.name}`}
+                            type="button"
+                            title={preset.name}
+                            aria-label={`Primary button color ${preset.name}`}
+                            onClick={() => {
+                              updateUiStyle('primaryButtonColor', preset.bg);
+                              updateUiStyle('primaryButtonTextColor', preset.text);
+                            }}
+                            style={{ backgroundColor: preset.bg }}
+                            className={`w-6 h-6 rounded-md border transition-transform cursor-pointer ${
+                              (designDraft.uiStyle?.primaryButtonColor ?? '').toLowerCase() ===
+                              preset.bg
+                                ? 'border-slate-900 dark:border-white scale-110 ring-2 ring-sky-500/40'
+                                : 'border-slate-300/70 dark:border-zinc-700'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          aria-label="Custom primary button background color"
+                          value={
+                            designDraft.uiStyle?.primaryButtonColor ??
+                            DEFAULT_UI_STYLE.primaryButtonColor
+                          }
+                          onChange={(e) => updateUiStyle('primaryButtonColor', e.target.value)}
+                          className="w-9 h-8 p-0.5 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507] cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={
+                            designDraft.uiStyle?.primaryButtonColor ??
+                            DEFAULT_UI_STYLE.primaryButtonColor
+                          }
+                          onChange={(e) => updateUiStyle('primaryButtonColor', e.target.value)}
+                          className="w-24 h-8 px-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                        />
+                        <input
+                          type="color"
+                          aria-label="Custom primary button text color"
+                          title="Text color"
+                          value={
+                            designDraft.uiStyle?.primaryButtonTextColor ??
+                            DEFAULT_UI_STYLE.primaryButtonTextColor
+                          }
+                          onChange={(e) => updateUiStyle('primaryButtonTextColor', e.target.value)}
+                          className="w-9 h-8 p-0.5 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507] cursor-pointer"
+                        />
+                        <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                          Text
+                        </span>
+                      </div>
+                    </div>
 
-              <label className="block space-y-1">
-                <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
-                  Default TLP Banner Classification
-                </span>
-                <select
-                  value={designDraft.tlpLevel}
-                  onChange={(e) =>
-                    setDesignDraft((p) => ({ ...p, tlpLevel: e.target.value as TlpLevel }))
-                  }
-                  className="w-full h-9 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
-                >
-                  <option value="TLP:CLEAR">TLP:CLEAR</option>
-                  <option value="TLP:GREEN">TLP:GREEN</option>
-                  <option value="TLP:AMBER">TLP:AMBER</option>
-                  <option value="TLP:AMBER+STRICT">TLP:AMBER+STRICT</option>
-                  <option value="TLP:RED">TLP:RED</option>
-                </select>
-              </label>
+                    {/* Header Action Button Color */}
+                    <div className="space-y-2">
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                        Header Action Button Color (Export / My IP)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {BUTTON_COLOR_PRESETS.map((preset) => (
+                          <button
+                            key={`hdr-${preset.name}`}
+                            type="button"
+                            title={preset.name}
+                            aria-label={`Header action color ${preset.name}`}
+                            onClick={() => {
+                              updateUiStyle('headerActionColor', preset.bg);
+                              updateUiStyle('headerActionTextColor', preset.text);
+                            }}
+                            style={{ backgroundColor: preset.bg }}
+                            className={`w-6 h-6 rounded-md border transition-transform cursor-pointer ${
+                              (designDraft.uiStyle?.headerActionColor ?? '').toLowerCase() ===
+                              preset.bg
+                                ? 'border-slate-900 dark:border-white scale-110 ring-2 ring-sky-500/40'
+                                : 'border-slate-300/70 dark:border-zinc-700'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          aria-label="Custom header action button background color"
+                          value={
+                            designDraft.uiStyle?.headerActionColor ??
+                            DEFAULT_UI_STYLE.headerActionColor
+                          }
+                          onChange={(e) => updateUiStyle('headerActionColor', e.target.value)}
+                          className="w-9 h-8 p-0.5 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507] cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={
+                            designDraft.uiStyle?.headerActionColor ??
+                            DEFAULT_UI_STYLE.headerActionColor
+                          }
+                          onChange={(e) => updateUiStyle('headerActionColor', e.target.value)}
+                          className="w-24 h-8 px-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                        />
+                        <input
+                          type="color"
+                          aria-label="Custom header action button text color"
+                          title="Text color"
+                          value={
+                            designDraft.uiStyle?.headerActionTextColor ??
+                            DEFAULT_UI_STYLE.headerActionTextColor
+                          }
+                          onChange={(e) => updateUiStyle('headerActionTextColor', e.target.value)}
+                          className="w-9 h-8 p-0.5 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507] cursor-pointer"
+                        />
+                        <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                          Text
+                        </span>
+                      </div>
+                    </div>
+                  </div>
 
-              <label className="md:col-span-2 block space-y-1">
-                <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
-                  Workspace Subtitle / Document Meta Description
-                </span>
-                <input
-                  type="text"
-                  value={designDraft.brandSubtitle}
-                  onChange={(e) =>
-                    setDesignDraft((p) => ({ ...p, brandSubtitle: e.target.value }))
-                  }
-                  className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
-                />
-              </label>
+                  {/* Button Corner Radius */}
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                      Button Corner Shape
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(
+                        [
+                          ['none', 'Square'],
+                          ['sm', 'Subtle'],
+                          ['md', 'Rounded'],
+                          ['lg', 'Soft'],
+                          ['full', 'Pill'],
+                        ] as Array<[ButtonRadiusPreset, string]>
+                      ).map(([rad, radLabel]) => {
+                        const active =
+                          (designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius) ===
+                          rad;
+                        return (
+                          <button
+                            key={rad}
+                            type="button"
+                            onClick={() => updateUiStyle('buttonRadius', rad)}
+                            style={{ borderRadius: BUTTON_RADIUS_MAP[rad] }}
+                            className={`h-8 px-3.5 text-xs font-medium border cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-slate-900 dark:bg-sky-600 text-white border-transparent'
+                                : 'bg-white dark:bg-[#050507] border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-900'
+                            }`}
+                          >
+                            {radLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
 
-              <label className="block space-y-1">
-                <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
-                  Operational Announcement Banner
-                </span>
-                <input
-                  type="text"
-                  value={designDraft.announcementText}
-                  onChange={(e) =>
-                    setDesignDraft((p) => ({ ...p, announcementText: e.target.value }))
-                  }
-                  placeholder="Optional SOC shift notice..."
-                  className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
-                />
-              </label>
-            </div>
+                {/* Per-Button Icons */}
+                <div className="pt-4 border-t border-slate-200/80 dark:border-zinc-800/80 space-y-2.5">
+                  <h4 className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+                    Button Icons
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <UiIconPicker
+                      compact
+                      allowNone
+                      label="Search Button Icon"
+                      value={designDraft.uiStyle?.searchButtonIcon ?? DEFAULT_UI_STYLE.searchButtonIcon}
+                      onChange={(v) => updateUiStyle('searchButtonIcon', v)}
+                    />
+                    <UiIconPicker
+                      compact
+                      allowNone
+                      label="My IP Button Icon"
+                      value={designDraft.uiStyle?.myIpButtonIcon ?? DEFAULT_UI_STYLE.myIpButtonIcon}
+                      onChange={(v) => updateUiStyle('myIpButtonIcon', v)}
+                    />
+                    <UiIconPicker
+                      compact
+                      allowNone
+                      label="Export JSON Button Icon"
+                      value={
+                        designDraft.uiStyle?.exportJsonButtonIcon ??
+                        DEFAULT_UI_STYLE.exportJsonButtonIcon
+                      }
+                      onChange={(v) => updateUiStyle('exportJsonButtonIcon', v)}
+                    />
+                    <UiIconPicker
+                      compact
+                      allowNone
+                      label="Admin Button Icon"
+                      value={designDraft.uiStyle?.adminButtonIcon ?? DEFAULT_UI_STYLE.adminButtonIcon}
+                      onChange={(v) => updateUiStyle('adminButtonIcon', v)}
+                    />
+                    <UiIconPicker
+                      compact
+                      allowNone
+                      label="Refresh Action Icon"
+                      value={designDraft.uiStyle?.refreshButtonIcon ?? DEFAULT_UI_STYLE.refreshButtonIcon}
+                      onChange={(v) => updateUiStyle('refreshButtonIcon', v)}
+                    />
+                    <UiIconPicker
+                      compact
+                      allowNone
+                      label="Copy Markdown Icon"
+                      value={
+                        designDraft.uiStyle?.copyMarkdownButtonIcon ??
+                        DEFAULT_UI_STYLE.copyMarkdownButtonIcon
+                      }
+                      onChange={(v) => updateUiStyle('copyMarkdownButtonIcon', v)}
+                    />
+                    <UiIconPicker
+                      compact
+                      allowNone
+                      label="Export CSV Icon"
+                      value={designDraft.uiStyle?.exportCsvButtonIcon ?? DEFAULT_UI_STYLE.exportCsvButtonIcon}
+                      onChange={(v) => updateUiStyle('exportCsvButtonIcon', v)}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
-            <div className="flex flex-wrap items-center gap-5 text-xs">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={designDraft.showAnnouncementBanner}
-                  onChange={(e) =>
-                    setDesignDraft((p) => ({ ...p, showAnnouncementBanner: e.target.checked }))
-                  }
-                />
-                <span>Show Announcement Banner</span>
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={designDraft.showTelemetryRibbon}
-                  onChange={(e) =>
-                    setDesignDraft((p) => ({ ...p, showTelemetryRibbon: e.target.checked }))
-                  }
-                />
-                <span>Show Live Source Telemetry Counter in Hero</span>
-              </label>
-            </div>
+            {designSection === 'labels' && (
+              <div className="space-y-4">
+                {/* Live Button Preview */}
+                <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/70 dark:bg-[#060709] p-3.5 space-y-2">
+                  <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                    Live Button Strip Preview
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      style={{
+                        backgroundColor:
+                          designDraft.uiStyle?.primaryButtonColor ??
+                          DEFAULT_UI_STYLE.primaryButtonColor,
+                        color:
+                          designDraft.uiStyle?.primaryButtonTextColor ??
+                          DEFAULT_UI_STYLE.primaryButtonTextColor,
+                        borderRadius:
+                          BUTTON_RADIUS_MAP[
+                            designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius
+                          ],
+                      }}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium"
+                    >
+                      {renderUiIcon(
+                        designDraft.uiStyle?.searchButtonIcon ?? DEFAULT_UI_STYLE.searchButtonIcon,
+                        'w-3.5 h-3.5'
+                      )}
+                      <span>{designDraft.uiLabels?.searchButtonLabel || DEFAULT_UI_LABELS.searchButtonLabel}</span>
+                    </span>
+                    <span
+                      style={{
+                        borderRadius:
+                          BUTTON_RADIUS_MAP[
+                            designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius
+                          ],
+                      }}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-700 dark:text-zinc-200"
+                    >
+                      {renderUiIcon(
+                        designDraft.uiStyle?.myIpButtonIcon ?? DEFAULT_UI_STYLE.myIpButtonIcon,
+                        'w-3.5 h-3.5'
+                      )}
+                      <span>{designDraft.uiLabels?.myIpButtonLabel || DEFAULT_UI_LABELS.myIpButtonLabel}</span>
+                    </span>
+                    <span
+                      style={{
+                        borderRadius:
+                          BUTTON_RADIUS_MAP[
+                            designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius
+                          ],
+                      }}
+                      className="inline-flex items-center h-8 px-3 border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-700 dark:text-zinc-200"
+                    >
+                      {designDraft.uiLabels?.samplesButtonLabel || DEFAULT_UI_LABELS.samplesButtonLabel}
+                    </span>
+                    <span
+                      style={{
+                        backgroundColor:
+                          designDraft.uiStyle?.headerActionColor ??
+                          DEFAULT_UI_STYLE.headerActionColor,
+                        color:
+                          designDraft.uiStyle?.headerActionTextColor ??
+                          DEFAULT_UI_STYLE.headerActionTextColor,
+                        borderRadius:
+                          BUTTON_RADIUS_MAP[
+                            designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius
+                          ],
+                      }}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium"
+                    >
+                      {renderUiIcon(
+                        designDraft.uiStyle?.exportJsonButtonIcon ??
+                          DEFAULT_UI_STYLE.exportJsonButtonIcon,
+                        'w-3.5 h-3.5'
+                      )}
+                      <span>{designDraft.uiLabels?.exportJsonButtonLabel || DEFAULT_UI_LABELS.exportJsonButtonLabel}</span>
+                    </span>
+                    <span
+                      style={{
+                        borderRadius:
+                          BUTTON_RADIUS_MAP[
+                            designDraft.uiStyle?.buttonRadius ?? DEFAULT_UI_STYLE.buttonRadius
+                          ],
+                      }}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-700 dark:text-zinc-200"
+                    >
+                      {renderUiIcon(
+                        designDraft.uiStyle?.adminButtonIcon ?? DEFAULT_UI_STYLE.adminButtonIcon,
+                        'w-3.5 h-3.5'
+                      )}
+                      <span>{designDraft.uiLabels?.adminButtonLabel || DEFAULT_UI_LABELS.adminButtonLabel}</span>
+                    </span>
+                  </div>
+                </div>
 
-            {/* Nav Tabs Order & Visibility */}
-            <div className="pt-4 border-t border-slate-200 dark:border-zinc-800/80 space-y-2.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {(
+                    [
+                      ['searchButtonLabel', 'Search Submit Button'],
+                      ['myIpButtonLabel', 'My IP Button'],
+                      ['samplesButtonLabel', 'Samples Menu Button'],
+                      ['exportJsonButtonLabel', 'Header Export JSON Button'],
+                      ['exportCsvButtonLabel', 'Export CSV Action'],
+                      ['copyMarkdownButtonLabel', 'Copy Markdown Action'],
+                      ['refreshButtonLabel', 'Refresh Live Action'],
+                      ['adminButtonLabel', 'Header Admin Button'],
+                      ['jsonToggleLabel', 'JSON Toggle Button'],
+                    ] as Array<[keyof SiteUiLabels, string]>
+                  ).map(([key, fieldLabel]) => (
+                    <label key={key} className="block space-y-1">
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                        {fieldLabel}
+                      </span>
+                      <input
+                        type="text"
+                        value={designDraft.uiLabels?.[key] ?? DEFAULT_UI_LABELS[key]}
+                        onChange={(e) => updateUiLabel(key, e.target.value)}
+                        className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 pt-2 border-t border-slate-200/80 dark:border-zinc-800/80">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                      Search Bar Placeholder Text
+                    </span>
+                    <input
+                      type="text"
+                      value={designDraft.uiLabels?.searchPlaceholder ?? DEFAULT_UI_LABELS.searchPlaceholder}
+                      onChange={(e) => updateUiLabel('searchPlaceholder', e.target.value)}
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                      Landing / Empty State Heading
+                    </span>
+                    <input
+                      type="text"
+                      value={designDraft.uiLabels?.emptyStateHeading ?? DEFAULT_UI_LABELS.emptyStateHeading}
+                      onChange={(e) => updateUiLabel('emptyStateHeading', e.target.value)}
+                      className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+                      Landing / Empty State Description
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={designDraft.uiLabels?.emptyStateBody ?? DEFAULT_UI_LABELS.emptyStateBody}
+                      onChange={(e) => updateUiLabel('emptyStateBody', e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {designSection === 'blocks' && (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/70 dark:bg-[#060709] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                        Add New Block or Field
+                      </h4>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        Insert custom callouts, buttons, stat cards, fields, headings, or analyst note inputs (max 16).
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 tabular-nums">
+                      {(designDraft.customElements ?? []).length}/16 blocks
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        ['callout', '+ Callout Banner'],
+                        ['button_link', '+ Link Button'],
+                        ['metric_card', '+ Stat Card'],
+                        ['info_field', '+ Info Field'],
+                        ['heading_text', '+ Text Block'],
+                        ['input_field', '+ Input Field'],
+                      ] as Array<[CustomUiElementType, string]>
+                    ).map(([typeId, btnText]) => (
+                      <button
+                        key={typeId}
+                        type="button"
+                        disabled={(designDraft.customElements ?? []).length >= 16}
+                        onClick={() => addCustomBlock(typeId)}
+                        className="inline-flex items-center h-8 px-3 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer transition-colors"
+                      >
+                        {btnText}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {(designDraft.customElements ?? []).length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-300 dark:border-zinc-700 px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400">
+                    No custom blocks yet. Pick any element above to add it to your header, sidebar, report, landing page, or footer.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {[...(designDraft.customElements ?? [])]
+                      .sort((a, b) => a.order - b.order)
+                      .map((el, idx, arr) => (
+                        <div
+                          key={el.id}
+                          className="rounded-xl border border-slate-200/90 dark:border-zinc-800/80 bg-white dark:bg-[#08090C] p-3.5 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-zinc-800/70">
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={el.visible}
+                                onChange={(e) =>
+                                  updateCustomBlock(el.id, { visible: e.target.checked })
+                                }
+                                title="Toggle block visibility"
+                              />
+                              <span className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+                                {el.title || 'Untitled Block'}
+                              </span>
+                              <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
+                                {el.type} · {el.placement}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => moveCustomBlock(idx, -1)}
+                                disabled={idx === 0}
+                                aria-label="Move block up"
+                                className="p-1.5 rounded text-slate-500 disabled:opacity-30 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveCustomBlock(idx, 1)}
+                                disabled={idx === arr.length - 1}
+                                aria-label="Move block down"
+                                className="p-1.5 rounded text-slate-500 disabled:opacity-30 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => duplicateCustomBlock(el)}
+                                disabled={(designDraft.customElements ?? []).length >= 16}
+                                aria-label="Duplicate block"
+                                title="Duplicate block"
+                                className="p-1.5 rounded text-slate-500 disabled:opacity-30 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+                              >
+                                <CopyPlus className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeCustomBlock(el.id)}
+                                aria-label="Delete block"
+                                title="Delete block"
+                                className="p-1.5 rounded text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                                Block Type
+                              </span>
+                              <select
+                                value={el.type}
+                                onChange={(e) =>
+                                  updateCustomBlock(el.id, {
+                                    type: e.target.value as CustomUiElementType,
+                                  })
+                                }
+                                className="w-full h-8 px-2 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                              >
+                                <option value="callout">Callout Banner</option>
+                                <option value="button_link">Action Button / Link</option>
+                                <option value="metric_card">Stat / Metric Card</option>
+                                <option value="info_field">Info Field (Label &amp; Value)</option>
+                                <option value="heading_text">Heading &amp; Text Block</option>
+                                <option value="input_field">Input Note Field</option>
+                              </select>
+                            </label>
+
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                                Placement Slot
+                              </span>
+                              <select
+                                value={el.placement}
+                                onChange={(e) =>
+                                  updateCustomBlock(el.id, {
+                                    placement: e.target.value as CustomUiElementPlacement,
+                                  })
+                                }
+                                className="w-full h-8 px-2 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                              >
+                                <option value="top_bar">Top Bar (Below Header)</option>
+                                <option value="sidebar">Sidebar Widget</option>
+                                <option value="home_empty">Landing / Empty State</option>
+                                <option value="report_top">Above Active IP Report</option>
+                                <option value="report_bottom">Below Active IP Report</option>
+                                <option value="footer">Workspace Footer</option>
+                              </select>
+                            </label>
+
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                                Style Tone
+                              </span>
+                              <select
+                                value={el.tone}
+                                onChange={(e) =>
+                                  updateCustomBlock(el.id, {
+                                    tone: e.target.value as CustomUiElementTone,
+                                  })
+                                }
+                                className="w-full h-8 px-2 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                              >
+                                <option value="neutral">Neutral</option>
+                                <option value="accent">Accent (Sky)</option>
+                                <option value="info">Info (Indigo)</option>
+                                <option value="success">Success (Green)</option>
+                                <option value="warning">Warning (Amber)</option>
+                                <option value="danger">Alert (Red)</option>
+                              </select>
+                            </label>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                                Title / Field Label
+                              </span>
+                              <input
+                                type="text"
+                                value={el.title}
+                                onChange={(e) =>
+                                  updateCustomBlock(el.id, { title: e.target.value })
+                                }
+                                placeholder="e.g. Shift Lead or Escalation Link"
+                                className="w-full h-8 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                              />
+                            </label>
+
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                                {el.type === 'metric_card'
+                                  ? 'Stat Value'
+                                  : el.type === 'input_field'
+                                  ? 'Input Placeholder'
+                                  : el.type === 'info_field'
+                                  ? 'Field Value'
+                                  : 'Body Text / Description'}
+                              </span>
+                              <input
+                                type="text"
+                                value={el.content}
+                                onChange={(e) =>
+                                  updateCustomBlock(el.id, { content: e.target.value })
+                                }
+                                placeholder="Enter text, value, or placeholder..."
+                                className="w-full h-8 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                              />
+                            </label>
+
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                                Optional Button Text
+                              </span>
+                              <input
+                                type="text"
+                                value={el.actionLabel}
+                                onChange={(e) =>
+                                  updateCustomBlock(el.id, { actionLabel: e.target.value })
+                                }
+                                placeholder="e.g. Open Runbook"
+                                className="w-full h-8 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                              />
+                            </label>
+
+                            <label className="block space-y-1">
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                                Button URL (https:// or #tab)
+                              </span>
+                              <input
+                                type="text"
+                                value={el.actionUrl}
+                                onChange={(e) =>
+                                  updateCustomBlock(el.id, { actionUrl: e.target.value })
+                                }
+                                placeholder="https://... or #forensics / #batch"
+                                className="w-full h-8 px-2.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                              />
+                            </label>
+
+                            <UiIconPicker
+                              compact
+                              allowNone
+                              label="Custom Block / Button Icon"
+                              value={el.icon ?? 'none'}
+                              onChange={(v: UiIconName) => updateCustomBlock(el.id, { icon: v })}
+                            />
+
+                            <div className="space-y-1">
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                                Custom Button Color (Optional)
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="color"
+                                  value={el.buttonColor || '#0369a1'}
+                                  onChange={(e) =>
+                                    updateCustomBlock(el.id, { buttonColor: e.target.value })
+                                  }
+                                  className="w-9 h-8 p-0.5 rounded border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507] cursor-pointer"
+                                />
+                                <input
+                                  type="text"
+                                  value={el.buttonColor ?? ''}
+                                  onChange={(e) =>
+                                    updateCustomBlock(el.id, { buttonColor: e.target.value })
+                                  }
+                                  placeholder="Default tone"
+                                  className="flex-1 h-8 px-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                                />
+                                {el.buttonColor && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateCustomBlock(el.id, { buttonColor: '' })}
+                                    className="h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-800 text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-zinc-100 cursor-pointer"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+
+                {/* Live Block Preview */}
+                {(designDraft.customElements ?? []).some((el) => el.visible) && (
+                  <div className="rounded-xl border border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/70 dark:bg-[#060709] p-4 space-y-3">
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                      Live Block Preview (All Visible Blocks)
+                    </p>
+                    <CustomUiElements
+                      elements={(designDraft.customElements ?? []).map((el) => ({
+                        ...el,
+                        placement: 'report_top',
+                      }))}
+                      placement="report_top"
+                      compact
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Nav Tabs Order & Visibility (shown under Menus & Targets) */}
+            <div className={designSection === 'menus' ? 'space-y-2.5' : 'hidden'}>
               <h4 className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
                 Navigation Tabs (Visibility, Labels &amp; Order)
               </h4>
@@ -1159,8 +2188,8 @@ export function AdminConsolePanel({
               )}
             </div>
 
-            {/* Quick Sample Targets */}
-            <div className="pt-4 border-t border-slate-200 dark:border-zinc-800/80 space-y-2.5">
+            {/* Quick Sample Targets (shown under Menus & Targets) */}
+            <div className={designSection === 'menus' ? 'pt-4 border-t border-slate-200 dark:border-zinc-800/80 space-y-2.5' : 'hidden'}>
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
                   Quick Sample Targets Menu
@@ -1950,17 +2979,6 @@ export function AdminConsolePanel({
                   }
                 />
                 <span>Run custom HTTPS Threat Intel providers for admin lookups</span>
-              </label>
-
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={policyDraft.requireTlpBanner}
-                  onChange={(e) =>
-                    setPolicyDraft((p) => ({ ...p, requireTlpBanner: e.target.checked }))
-                  }
-                />
-                <span>Enforce TLP classification banner in header</span>
               </label>
 
               <label className="flex items-center gap-2 cursor-pointer">

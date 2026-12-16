@@ -63,12 +63,16 @@ import { InvestigationSkeleton } from './components/InvestigationSkeleton';
 import { CountryFlag } from './components/CountryFlag';
 import { CompanyIcon } from './components/CompanyIcon';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
+import { CustomUiElements } from './components/CustomUiElements';
+import { BUTTON_RADIUS_MAP, renderUiIcon } from './components/UiIconPicker';
 import { detectVisitorPublicIp } from './services/detectMyIp';
 import { auth, onAuthStateChanged } from './firebase';
 import {
   checkCurrentUserAdminAccess,
   DEFAULT_SITE_DESIGN,
   DEFAULT_TEAM_POLICY,
+  DEFAULT_UI_LABELS,
+  DEFAULT_UI_STYLE,
 } from './services/adminFirestore';
 import {
   fetchAdminWorkspace,
@@ -853,6 +857,76 @@ export default function App() {
   );
 
   const accent = ACCENT_THEME[siteDesign.accentPreset] ?? ACCENT_THEME.obsidian;
+  const uiLabels = useMemo(
+    () => ({ ...DEFAULT_UI_LABELS, ...(siteDesign.uiLabels ?? {}) }),
+    [siteDesign.uiLabels]
+  );
+  const uiStyle = useMemo(
+    () => ({ ...DEFAULT_UI_STYLE, ...(siteDesign.uiStyle ?? {}) }),
+    [siteDesign.uiStyle]
+  );
+  const customBtnRadius = BUTTON_RADIUS_MAP[uiStyle.buttonRadius] ?? BUTTON_RADIUS_MAP.md;
+  const primaryBtnStyle = useMemo(
+    () => ({
+      backgroundColor: uiStyle.primaryButtonColor,
+      color: uiStyle.primaryButtonTextColor,
+      borderRadius: customBtnRadius,
+    }),
+    [uiStyle.primaryButtonColor, uiStyle.primaryButtonTextColor, customBtnRadius]
+  );
+  const headerActionBtnStyle = useMemo(
+    () => ({
+      backgroundColor: uiStyle.headerActionColor,
+      color: uiStyle.headerActionTextColor,
+      borderRadius: customBtnRadius,
+    }),
+    [uiStyle.headerActionColor, uiStyle.headerActionTextColor, customBtnRadius]
+  );
+  const customElements = useMemo(
+    () => (Array.isArray(siteDesign.customElements) ? siteDesign.customElements : []),
+    [siteDesign.customElements]
+  );
+  const hasFooterContent = useMemo(
+    () =>
+      Boolean(uiLabels.footerText.trim()) ||
+      customElements.some((el) => el.visible && el.placement === 'footer'),
+    [uiLabels.footerText, customElements]
+  );
+  const handleCustomInternalAction = useCallback((url: string) => {
+    const hash = url.replace(/^#/, '').trim();
+    if (!hash) return;
+    if (hash === 'batch') {
+      setActiveView('batch');
+      return;
+    }
+    const validTabIds: NavTabId[] = [
+      'overview',
+      'threat_reports',
+      'provider_matrix',
+      'network_whois',
+      'correlated',
+      'privacy',
+      'api_usage',
+      'forensics',
+      'vuln_intel',
+      'incident_osint',
+      'admin',
+    ];
+    if (validTabIds.includes(hash as NavTabId)) {
+      const target = mapNavTabToView(hash as NavTabId);
+      setActiveView(target);
+      if (!STANDALONE_VIEWS.has(target)) {
+        setDisplayMode('structured');
+      }
+      return;
+    }
+    if (hash === 'threats' || hash === 'ports' || hash === 'geolocation' || hash === 'usage') {
+      setActiveView(hash);
+      if (hash !== 'usage') {
+        setDisplayMode('structured');
+      }
+    }
+  }, []);
 
   const verdictVisual = report ? getVerdictVisual(report.verdict.level) : null;
   const isViewingOwnIp = Boolean(report && myPublicIp && report.ip === myPublicIp);
@@ -1013,6 +1087,13 @@ export default function App() {
           </ul>
         )}
       </div>
+
+      {/* Custom Sidebar Widgets (Admin Block Builder) */}
+      <CustomUiElements
+        elements={customElements}
+        placement="sidebar"
+        onInternalAction={handleCustomInternalAction}
+      />
     </div>
   );
 
@@ -1032,29 +1113,7 @@ export default function App() {
             }}
             className="inline-flex items-center gap-2 text-sm sm:text-[15px] font-bold tracking-tight text-slate-900 dark:text-zinc-100 whitespace-nowrap shrink-0 min-h-[44px] lg:min-h-0"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              className={`w-4 h-4 shrink-0 ${accent.brandIcon}`}
-              aria-hidden="true"
-            >
-              <rect
-                x="3"
-                y="3"
-                width="18"
-                height="18"
-                rx="4"
-                stroke="currentColor"
-                strokeWidth="2"
-              />
-              <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="2" />
-              <path
-                d="M12 3v3M12 18v3M3 12h3M18 12h3"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-            </svg>
+            {renderUiIcon(uiStyle.brandIcon, `w-4 h-4 shrink-0 ${accent.brandIcon}`)}
             <span>{siteDesign.brandName}</span>
           </a>
 
@@ -1110,7 +1169,8 @@ export default function App() {
                   ? `Signed in as ${currentUser.email ?? currentUser.uid}`
                   : 'Admin Sign-In'
               }
-              className={`hidden sm:inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              style={{ borderRadius: customBtnRadius }}
+              className={`hidden sm:inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isAdmin
                   ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/[0.08] text-emerald-700 dark:text-emerald-400'
                   : 'border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-900'
@@ -1119,27 +1179,34 @@ export default function App() {
               {isAdmin ? (
                 <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
               ) : (
-                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                renderUiIcon(uiStyle.adminButtonIcon, 'w-3.5 h-3.5')
               )}
-              <span>{isAdmin ? localAdminUser?.username ?? adminRole ?? 'Admin' : currentUser ? 'Account' : 'Admin'}</span>
+              <span>
+                {isAdmin
+                  ? localAdminUser?.username ?? adminRole ?? uiLabels.adminButtonLabel
+                  : currentUser
+                  ? 'Account'
+                  : uiLabels.adminButtonLabel}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={report ? handleExportJson : handleCheckMyIp}
               disabled={!report && detectingMyIp}
-              className={`inline-flex items-center justify-center gap-1.5 h-9 px-3.5 text-xs font-medium rounded-lg disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${accent.pillActive}`}
+              style={headerActionBtnStyle}
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 text-xs font-medium disabled:opacity-60 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
             >
               {report ? (
                 <>
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Export JSON</span>
-                  <span className="sm:hidden">JSON</span>
+                  {renderUiIcon(uiStyle.exportJsonButtonIcon, 'w-3.5 h-3.5')}
+                  <span className="hidden sm:inline">{uiLabels.exportJsonButtonLabel}</span>
+                  <span className="sm:hidden">{uiLabels.jsonToggleLabel}</span>
                 </>
               ) : (
                 <>
-                  <LocateFixed className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>My IP</span>
+                  {renderUiIcon(uiStyle.myIpButtonIcon, 'w-3.5 h-3.5')}
+                  <span>{uiLabels.myIpButtonLabel}</span>
                 </>
               )}
             </button>
@@ -1147,24 +1214,11 @@ export default function App() {
         </div>
       </header>
 
-      {(teamPolicy.requireTlpBanner ||
-        (siteDesign.showAnnouncementBanner && siteDesign.announcementText.trim())) && (
+      {siteDesign.showAnnouncementBanner && siteDesign.announcementText.trim() && (
         <div className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-slate-100/70 dark:bg-[#08080A] px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-mono font-semibold text-amber-700 dark:text-amber-400 shrink-0">
-              {siteDesign.tlpLevel}
-            </span>
-            {siteDesign.showAnnouncementBanner && siteDesign.announcementText.trim() && (
-              <>
-                <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">
-                  ·
-                </span>
-                <span className="text-slate-700 dark:text-zinc-300 truncate">
-                  {siteDesign.announcementText}
-                </span>
-              </>
-            )}
-          </div>
+          <span className="text-slate-700 dark:text-zinc-300 truncate min-w-0">
+            {siteDesign.announcementText}
+          </span>
           {isAdmin && (
             <span className="font-mono text-emerald-700 dark:text-emerald-400 shrink-0">
               SOC Mode: Active
@@ -1172,6 +1226,13 @@ export default function App() {
           )}
         </div>
       )}
+
+      {/* Custom Top Bar Blocks (Admin Block Builder) */}
+      <CustomUiElements
+        elements={customElements}
+        placement="top_bar"
+        onInternalAction={handleCustomInternalAction}
+      />
 
       {/* Full-Width Workspace Body */}
       <div className="flex-1 flex w-full">
@@ -1256,7 +1317,7 @@ export default function App() {
                       type="text"
                       value={inputValue}
                       onChange={(e) => setInputValue(e.target.value)}
-                      placeholder="IPv4, IPv6, or domain (e.g. 185.220.101.1)"
+                      placeholder={uiLabels.searchPlaceholder}
                       aria-label="IP address or hostname"
                       spellCheck={false}
                       autoComplete="off"
@@ -1289,20 +1350,23 @@ export default function App() {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="inline-flex items-center justify-center h-11 sm:h-9 px-3.5 sm:px-4 text-xs sm:text-[13px] font-medium rounded-lg bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex-1 sm:flex-initial"
+                    style={primaryBtnStyle}
+                    className="inline-flex items-center justify-center gap-1.5 h-11 sm:h-9 px-3.5 sm:px-4 text-xs sm:text-[13px] font-medium disabled:opacity-60 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer flex-1 sm:flex-initial"
                   >
-                    {loading ? 'Inspecting...' : 'Search IP'}
+                    {!loading && renderUiIcon(uiStyle.searchButtonIcon, 'w-3.5 h-3.5')}
+                    <span>{loading ? 'Inspecting...' : uiLabels.searchButtonLabel}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleCheckMyIp}
                     disabled={loading || detectingMyIp}
-                    className="inline-flex items-center justify-center gap-1.5 h-11 sm:h-9 px-3 text-xs sm:text-[13px] font-medium rounded-lg border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    style={{ borderRadius: customBtnRadius }}
+                    className="inline-flex items-center justify-center gap-1.5 h-11 sm:h-9 px-3 text-xs sm:text-[13px] font-medium border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     title="Inspect your real public IP address"
                   >
-                    <LocateFixed className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{detectingMyIp ? '...' : 'My IP'}</span>
+                    {renderUiIcon(uiStyle.myIpButtonIcon, 'w-3.5 h-3.5')}
+                    <span>{detectingMyIp ? '...' : uiLabels.myIpButtonLabel}</span>
                   </button>
 
                   {/* Sample Targets Preset Menu */}
@@ -1312,13 +1376,14 @@ export default function App() {
                       aria-expanded={sampleTargetsOpen}
                       aria-haspopup="menu"
                       onClick={() => setSampleTargetsOpen((prev) => !prev)}
-                      className={`inline-flex items-center justify-center gap-1 h-11 sm:h-9 px-2.5 sm:px-3 text-xs sm:text-[13px] font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      style={{ borderRadius: customBtnRadius }}
+                      className={`inline-flex items-center justify-center gap-1 h-11 sm:h-9 px-2.5 sm:px-3 text-xs sm:text-[13px] font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         sampleTargetsOpen
                           ? 'border-sky-300 dark:border-sky-500/40 bg-sky-50/70 dark:bg-sky-500/[0.08] text-sky-900 dark:text-zinc-100'
                           : 'border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900'
                       }`}
                     >
-                      <span>Samples</span>
+                      <span>{uiLabels.samplesButtonLabel}</span>
                       <ChevronDown
                         className={`w-3.5 h-3.5 transition-transform duration-150 ${
                           sampleTargetsOpen ? 'rotate-180' : ''
@@ -1390,7 +1455,8 @@ export default function App() {
                           ? 'Return to structured view'
                           : 'Inspect raw JSON payload'
                       }
-                      className={`inline-flex items-center justify-center gap-1.5 h-11 w-11 sm:w-auto sm:h-9 sm:px-3 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      style={{ borderRadius: customBtnRadius }}
+                      className={`inline-flex items-center justify-center gap-1.5 h-11 w-11 sm:w-auto sm:h-9 sm:px-3 text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         displayMode === 'json'
                           ? 'border-sky-300 dark:border-sky-500/40 bg-sky-50/80 dark:bg-sky-500/[0.12] text-sky-900 dark:text-sky-300'
                           : 'border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-[#0A0A0C] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900'
@@ -1398,7 +1464,7 @@ export default function App() {
                       aria-label={displayMode === 'json' ? 'Return to structured view' : 'Inspect raw JSON payload'}
                     >
                       <Braces className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span className="hidden sm:inline">JSON</span>
+                      <span className="hidden sm:inline">{uiLabels.jsonToggleLabel}</span>
                     </button>
                   )}
 
@@ -1486,8 +1552,8 @@ export default function App() {
                         onClick={() => void runLookup(report.ip, true)}
                         className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap cursor-pointer"
                       >
-                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Refresh Live</span>
+                        {renderUiIcon(uiStyle.refreshButtonIcon, 'w-3.5 h-3.5')}
+                        <span>{uiLabels.refreshButtonLabel}</span>
                       </button>
                       <span className="text-slate-300 dark:text-zinc-800" aria-hidden="true">
                         ·
@@ -1503,9 +1569,9 @@ export default function App() {
                             aria-hidden="true"
                           />
                         ) : (
-                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          renderUiIcon(uiStyle.copyMarkdownButtonIcon, 'w-3.5 h-3.5')
                         )}
-                        <span>{copiedBrief ? 'Copied Brief' : 'Copy Markdown'}</span>
+                        <span>{copiedBrief ? 'Copied Brief' : uiLabels.copyMarkdownButtonLabel}</span>
                       </button>
                       <span className="text-slate-300 dark:text-zinc-800" aria-hidden="true">
                         ·
@@ -1515,8 +1581,8 @@ export default function App() {
                         onClick={handleExportCsv}
                         className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors whitespace-nowrap cursor-pointer"
                       >
-                        <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Export CSV</span>
+                        {renderUiIcon(uiStyle.exportCsvButtonIcon, 'w-3.5 h-3.5')}
+                        <span>{uiLabels.exportCsvButtonLabel}</span>
                       </button>
                     </div>
                   </div>
@@ -1701,32 +1767,45 @@ export default function App() {
 
               {/* Empty State */}
               {!loading && !report && (
-                <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] px-6 py-12 text-center space-y-4">
-                  <h1 className="text-xl font-semibold text-slate-900 dark:text-zinc-100">
-                    Enter an IP address to inspect reputation, VPN status, and threat intelligence
-                  </h1>
-                  <p className="text-sm text-slate-500 dark:text-zinc-400 max-w-lg mx-auto">
-                    Query live geolocation, VPN/Proxy/Tor/Hosting detection, reputation risk score,
-                    open ports, CVEs, DNSBL blocklists, and multi-engine threat intelligence.
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                    {quickTargets.slice(0, 4).map((t) => (
-                      <button
-                        key={t.ip}
-                        type="button"
-                        onClick={() => void runLookup(t.ip)}
-                        className="px-3.5 py-2 text-xs font-mono rounded-lg border border-slate-200/90 dark:border-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-900 text-slate-800 dark:text-zinc-200 transition-colors cursor-pointer"
-                      >
-                        {t.ip} ({t.label})
-                      </button>
-                    ))}
+                <div className="space-y-4">
+                  <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] px-6 py-12 text-center space-y-4">
+                    <h1 className="text-xl font-semibold text-slate-900 dark:text-zinc-100">
+                      {uiLabels.emptyStateHeading}
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-zinc-400 max-w-lg mx-auto">
+                      {uiLabels.emptyStateBody}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      {quickTargets.slice(0, 4).map((t) => (
+                        <button
+                          key={t.ip}
+                          type="button"
+                          onClick={() => void runLookup(t.ip)}
+                          className="px-3.5 py-2 text-xs font-mono rounded-lg border border-slate-200/90 dark:border-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-900 text-slate-800 dark:text-zinc-200 transition-colors cursor-pointer"
+                        >
+                          {t.ip} ({t.label})
+                        </button>
+                      ))}
+                    </div>
                   </div>
+                  <CustomUiElements
+                    elements={customElements}
+                    placement="home_empty"
+                    onInternalAction={handleCustomInternalAction}
+                  />
                 </div>
               )}
 
               {/* Populated Investigation Report */}
               {!loading && report && verdictVisual && (
                 <div className="space-y-6 pb-12">
+                  {/* Custom Report Top Blocks (Admin Block Builder) */}
+                  <CustomUiElements
+                    elements={customElements}
+                    placement="report_top"
+                    onInternalAction={handleCustomInternalAction}
+                  />
+
                   {/* Investigation Hero Summary & 4-Column Interactive KPI Strip */}
                   <section
                     aria-label="Investigation summary"
@@ -2082,9 +2161,27 @@ export default function App() {
                       )}
                     </Suspense>
                   </div>
+                  {/* Custom Report Bottom Blocks (Admin Block Builder) */}
+                  <CustomUiElements
+                    elements={customElements}
+                    placement="report_bottom"
+                    onInternalAction={handleCustomInternalAction}
+                  />
                 </div>
               )}
             </>
+          )}
+
+          {/* Optional Custom Footer */}
+          {hasFooterContent && (
+            <footer className="mt-auto pt-6 border-t border-slate-200/80 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-zinc-400">
+              <span>{uiLabels.footerText || siteDesign.brandName}</span>
+              <CustomUiElements
+                elements={customElements}
+                placement="footer"
+                onInternalAction={handleCustomInternalAction}
+              />
+            </footer>
           )}
           </div>
         </main>

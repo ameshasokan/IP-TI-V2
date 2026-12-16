@@ -24,13 +24,21 @@ import {
 import type {
   AdminUserRecord,
   AuditLogRecord,
+  ButtonRadiusPreset,
   CustomConfigFieldRecord,
   CustomProviderRecord,
+  CustomUiElement,
+  CustomUiElementPlacement,
+  CustomUiElementTone,
+  CustomUiElementType,
   IocRuleRecord,
   NavTabConfig,
   SiteDesignConfig,
+  SiteUiLabels,
+  SiteUiStyle,
   SocCaseRecord,
   TeamPolicyRecord,
+  UiIconName,
 } from '../types/admin';
 
 export const DEFAULT_NAV_TABS: NavTabConfig[] = [
@@ -47,11 +55,240 @@ export const DEFAULT_NAV_TABS: NavTabConfig[] = [
   { id: 'admin', label: 'Admin Console', visible: true, order: 10 },
 ];
 
+export const DEFAULT_UI_LABELS: SiteUiLabels = {
+  searchButtonLabel: 'Search IP',
+  myIpButtonLabel: 'My IP',
+  samplesButtonLabel: 'Samples',
+  exportJsonButtonLabel: 'Export JSON',
+  exportCsvButtonLabel: 'Export CSV',
+  copyMarkdownButtonLabel: 'Copy Markdown',
+  refreshButtonLabel: 'Refresh Live',
+  adminButtonLabel: 'Admin',
+  jsonToggleLabel: 'JSON',
+  searchPlaceholder: 'IPv4, IPv6, or domain (e.g. 185.220.101.1)',
+  emptyStateHeading:
+    'Enter an IP address to inspect reputation, VPN status, and threat intelligence',
+  emptyStateBody:
+    'Query live geolocation, VPN/Proxy/Tor/Hosting detection, reputation risk score, open ports, CVEs, DNSBL blocklists, and multi-engine threat intelligence.',
+  footerText: '',
+};
+
+const VALID_ELEMENT_TYPES: CustomUiElementType[] = [
+  'callout',
+  'button_link',
+  'metric_card',
+  'info_field',
+  'heading_text',
+  'input_field',
+];
+const VALID_ELEMENT_PLACEMENTS: CustomUiElementPlacement[] = [
+  'top_bar',
+  'home_empty',
+  'report_top',
+  'report_bottom',
+  'sidebar',
+  'footer',
+];
+const VALID_ELEMENT_TONES: CustomUiElementTone[] = [
+  'neutral',
+  'accent',
+  'info',
+  'success',
+  'warning',
+  'danger',
+];
+
+function sanitizeUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 300);
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') || trimmed.startsWith('#')) {
+    return trimmed.startsWith('//') ? '' : trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function normalizeUiLabels(raw: unknown): SiteUiLabels {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const str = (key: keyof SiteUiLabels, maxLen: number): string => {
+    const val = src[key];
+    if (typeof val !== 'string') return DEFAULT_UI_LABELS[key];
+    const trimmed = val.trim().slice(0, maxLen);
+    if (key === 'footerText') return trimmed;
+    return trimmed || DEFAULT_UI_LABELS[key];
+  };
+  return {
+    searchButtonLabel: str('searchButtonLabel', 40),
+    myIpButtonLabel: str('myIpButtonLabel', 32),
+    samplesButtonLabel: str('samplesButtonLabel', 32),
+    exportJsonButtonLabel: str('exportJsonButtonLabel', 40),
+    exportCsvButtonLabel: str('exportCsvButtonLabel', 40),
+    copyMarkdownButtonLabel: str('copyMarkdownButtonLabel', 40),
+    refreshButtonLabel: str('refreshButtonLabel', 40),
+    adminButtonLabel: str('adminButtonLabel', 32),
+    jsonToggleLabel: str('jsonToggleLabel', 24),
+    searchPlaceholder: str('searchPlaceholder', 120),
+    emptyStateHeading: str('emptyStateHeading', 180),
+    emptyStateBody: str('emptyStateBody', 320),
+    footerText: str('footerText', 240),
+  };
+}
+
+export const DEFAULT_UI_STYLE: SiteUiStyle = {
+  brandIcon: 'crosshair',
+  searchButtonIcon: 'none',
+  myIpButtonIcon: 'locate',
+  exportJsonButtonIcon: 'download',
+  adminButtonIcon: 'lock',
+  refreshButtonIcon: 'refresh',
+  copyMarkdownButtonIcon: 'copy',
+  exportCsvButtonIcon: 'spreadsheet',
+  primaryButtonColor: '#0369a1',
+  primaryButtonTextColor: '#ffffff',
+  headerActionColor: '#0f172a',
+  headerActionTextColor: '#ffffff',
+  buttonRadius: 'md',
+};
+
+const VALID_ICON_NAMES: UiIconName[] = [
+  'crosshair',
+  'shield',
+  'shield_check',
+  'shield_alert',
+  'radar',
+  'globe',
+  'activity',
+  'terminal',
+  'lock',
+  'key',
+  'eye',
+  'flame',
+  'cpu',
+  'zap',
+  'layers',
+  'server',
+  'search',
+  'locate',
+  'download',
+  'refresh',
+  'copy',
+  'spreadsheet',
+  'compass',
+  'bell',
+  'bookmark',
+  'sparkles',
+  'link',
+  'external',
+  'info',
+  'check',
+  'warning',
+  'alert',
+  'none',
+];
+const VALID_BUTTON_RADII: ButtonRadiusPreset[] = ['none', 'sm', 'md', 'lg', 'full'];
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function sanitizeHexColor(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : fallback;
+}
+
+function sanitizeOptionalHexColor(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : '';
+}
+
+function sanitizeIconName(raw: unknown, fallback: UiIconName): UiIconName {
+  return VALID_ICON_NAMES.includes(raw as UiIconName) ? (raw as UiIconName) : fallback;
+}
+
+export function normalizeUiStyle(raw: unknown): SiteUiStyle {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    brandIcon: sanitizeIconName(src.brandIcon, DEFAULT_UI_STYLE.brandIcon),
+    searchButtonIcon: sanitizeIconName(src.searchButtonIcon, DEFAULT_UI_STYLE.searchButtonIcon),
+    myIpButtonIcon: sanitizeIconName(src.myIpButtonIcon, DEFAULT_UI_STYLE.myIpButtonIcon),
+    exportJsonButtonIcon: sanitizeIconName(
+      src.exportJsonButtonIcon,
+      DEFAULT_UI_STYLE.exportJsonButtonIcon
+    ),
+    adminButtonIcon: sanitizeIconName(src.adminButtonIcon, DEFAULT_UI_STYLE.adminButtonIcon),
+    refreshButtonIcon: sanitizeIconName(src.refreshButtonIcon, DEFAULT_UI_STYLE.refreshButtonIcon),
+    copyMarkdownButtonIcon: sanitizeIconName(
+      src.copyMarkdownButtonIcon,
+      DEFAULT_UI_STYLE.copyMarkdownButtonIcon
+    ),
+    exportCsvButtonIcon: sanitizeIconName(
+      src.exportCsvButtonIcon,
+      DEFAULT_UI_STYLE.exportCsvButtonIcon
+    ),
+    primaryButtonColor: sanitizeHexColor(
+      src.primaryButtonColor,
+      DEFAULT_UI_STYLE.primaryButtonColor
+    ),
+    primaryButtonTextColor: sanitizeHexColor(
+      src.primaryButtonTextColor,
+      DEFAULT_UI_STYLE.primaryButtonTextColor
+    ),
+    headerActionColor: sanitizeHexColor(src.headerActionColor, DEFAULT_UI_STYLE.headerActionColor),
+    headerActionTextColor: sanitizeHexColor(
+      src.headerActionTextColor,
+      DEFAULT_UI_STYLE.headerActionTextColor
+    ),
+    buttonRadius: VALID_BUTTON_RADII.includes(src.buttonRadius as ButtonRadiusPreset)
+      ? (src.buttonRadius as ButtonRadiusPreset)
+      : DEFAULT_UI_STYLE.buttonRadius,
+  };
+}
+
+export function normalizeCustomElements(raw: unknown): CustomUiElement[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .slice(0, 16)
+    .map((item, idx) => {
+      const type = VALID_ELEMENT_TYPES.includes(item.type as CustomUiElementType)
+        ? (item.type as CustomUiElementType)
+        : 'callout';
+      const placement = VALID_ELEMENT_PLACEMENTS.includes(
+        item.placement as CustomUiElementPlacement
+      )
+        ? (item.placement as CustomUiElementPlacement)
+        : 'report_top';
+      const tone = VALID_ELEMENT_TONES.includes(item.tone as CustomUiElementTone)
+        ? (item.tone as CustomUiElementTone)
+        : 'neutral';
+      const rawId = typeof item.id === 'string' ? item.id.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+      return {
+        id: rawId.slice(0, 48) || `block_${idx + 1}`,
+        type,
+        placement,
+        title: typeof item.title === 'string' ? item.title.trim().slice(0, 80) : '',
+        content: typeof item.content === 'string' ? item.content.trim().slice(0, 320) : '',
+        actionLabel:
+          typeof item.actionLabel === 'string' ? item.actionLabel.trim().slice(0, 40) : '',
+        actionUrl: sanitizeUrl(item.actionUrl),
+        tone,
+        icon: sanitizeIconName(item.icon, 'none'),
+        buttonColor: sanitizeOptionalHexColor(item.buttonColor),
+        visible: typeof item.visible === 'boolean' ? item.visible : true,
+        order: typeof item.order === 'number' && Number.isFinite(item.order) ? item.order : idx,
+      };
+    })
+    .sort((a, b) => a.order - b.order);
+}
+
 export const DEFAULT_SITE_DESIGN: SiteDesignConfig = {
   brandName: 'MY - TI',
   brandSubtitle: 'Cyber Threat Intelligence, Forensics & Incident Workbench',
   accentPreset: 'obsidian',
-  tlpLevel: 'TLP:GREEN',
   announcementText: '',
   showAnnouncementBanner: false,
   showTelemetryRibbon: true,
@@ -62,13 +299,16 @@ export const DEFAULT_SITE_DESIGN: SiteDesignConfig = {
     { ip: '185.220.101.1', label: '185.220.101.1', tag: 'Tor Exit' },
     { ip: '193.32.126.66', label: '193.32.126.66', tag: 'Sample Host' },
   ],
+  uiLabels: DEFAULT_UI_LABELS,
+  uiStyle: DEFAULT_UI_STYLE,
+  customElements: [],
 };
 
 export const DEFAULT_TEAM_POLICY: TeamPolicyRecord = {
   cacheTtlMinutes: 5,
   redactExportsByDefault: false,
   enableCustomProviders: true,
-  requireTlpBanner: true,
+  requireTlpBanner: false,
   autoFlagWatchlistMatches: true,
 };
 
@@ -152,7 +392,6 @@ export async function loadPublicSiteDesignConfig(): Promise<SiteDesignConfig> {
           ? raw.brandSubtitle.slice(0, 140)
           : DEFAULT_SITE_DESIGN.brandSubtitle,
       accentPreset: raw.accentPreset ?? DEFAULT_SITE_DESIGN.accentPreset,
-      tlpLevel: raw.tlpLevel ?? DEFAULT_SITE_DESIGN.tlpLevel,
       announcementText:
         typeof raw.announcementText === 'string' ? raw.announcementText.slice(0, 240) : '',
       showAnnouncementBanner: Boolean(raw.showAnnouncementBanner),
@@ -160,6 +399,9 @@ export async function loadPublicSiteDesignConfig(): Promise<SiteDesignConfig> {
         typeof raw.showTelemetryRibbon === 'boolean' ? raw.showTelemetryRibbon : true,
       navTabs: mergedTabs,
       sampleTargets,
+      uiLabels: normalizeUiLabels(raw.uiLabels),
+      uiStyle: normalizeUiStyle(raw.uiStyle),
+      customElements: normalizeCustomElements(raw.customElements),
       updatedByUid: raw.updatedByUid,
       updatedAt: raw.updatedAt ? tsToIso(raw.updatedAt) : undefined,
     };
@@ -182,7 +424,6 @@ export async function saveSiteDesignConfig(config: SiteDesignConfig): Promise<vo
       brandName: config.brandName.trim().slice(0, 64) || 'MY - TI',
       brandSubtitle: config.brandSubtitle.trim().slice(0, 140),
       accentPreset: config.accentPreset,
-      tlpLevel: config.tlpLevel,
       announcementText: config.announcementText.trim().slice(0, 240),
       showAnnouncementBanner: Boolean(config.showAnnouncementBanner),
       showTelemetryRibbon: Boolean(config.showTelemetryRibbon),
@@ -197,6 +438,9 @@ export async function saveSiteDesignConfig(config: SiteDesignConfig): Promise<vo
         label: s.label.trim().slice(0, 32),
         tag: s.tag.trim().slice(0, 24),
       })),
+      uiLabels: normalizeUiLabels(config.uiLabels),
+      uiStyle: normalizeUiStyle(config.uiStyle),
+      customElements: normalizeCustomElements(config.customElements),
       updatedByUid: uid,
       updatedAt: serverTimestamp(),
     });
@@ -463,7 +707,7 @@ export async function loadTeamPolicy(): Promise<TeamPolicyRecord> {
       enableCustomProviders:
         typeof raw.enableCustomProviders === 'boolean' ? raw.enableCustomProviders : true,
       requireTlpBanner:
-        typeof raw.requireTlpBanner === 'boolean' ? raw.requireTlpBanner : true,
+        typeof raw.requireTlpBanner === 'boolean' ? raw.requireTlpBanner : false,
       autoFlagWatchlistMatches:
         typeof raw.autoFlagWatchlistMatches === 'boolean' ? raw.autoFlagWatchlistMatches : true,
       updatedByUid: raw.updatedByUid,

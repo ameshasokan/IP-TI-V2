@@ -56,12 +56,14 @@ service cloud.firestore {
           'brandName',
           'brandSubtitle',
           'accentPreset',
-          'tlpLevel',
           'announcementText',
           'showAnnouncementBanner',
           'showTelemetryRibbon',
           'navTabs',
           'sampleTargets',
+          'uiLabels',
+          'uiStyle',
+          'customElements',
           'updatedByUid',
           'updatedAt'
         ]) &&
@@ -69,19 +71,20 @@ service cloud.firestore {
           'brandName',
           'brandSubtitle',
           'accentPreset',
-          'tlpLevel',
           'announcementText',
           'showAnnouncementBanner',
           'showTelemetryRibbon',
           'navTabs',
           'sampleTargets',
+          'uiLabels',
+          'uiStyle',
+          'customElements',
           'updatedByUid',
           'updatedAt'
         ]) &&
         isNonEmptyBoundedString(data.brandName, 64) &&
         isBoundedString(data.brandSubtitle, 140) &&
         data.accentPreset in ['obsidian', 'cobalt', 'emerald', 'amber', 'crimson'] &&
-        data.tlpLevel in ['TLP:CLEAR', 'TLP:GREEN', 'TLP:AMBER', 'TLP:AMBER+STRICT', 'TLP:RED'] &&
         isBoundedString(data.announcementText, 240) &&
         data.showAnnouncementBanner is bool &&
         data.showTelemetryRibbon is bool &&
@@ -91,6 +94,42 @@ service cloud.firestore {
         data.sampleTargets is list &&
         data.sampleTargets.size() <= 8 &&
         (data.sampleTargets.size() == 0 || data.sampleTargets[0] is map) &&
+        data.uiLabels is map &&
+        data.uiLabels.keys().hasOnly([
+          'searchButtonLabel',
+          'myIpButtonLabel',
+          'samplesButtonLabel',
+          'exportJsonButtonLabel',
+          'exportCsvButtonLabel',
+          'copyMarkdownButtonLabel',
+          'refreshButtonLabel',
+          'adminButtonLabel',
+          'jsonToggleLabel',
+          'searchPlaceholder',
+          'emptyStateHeading',
+          'emptyStateBody',
+          'footerText'
+        ]) &&
+        data.uiStyle is map &&
+        data.uiStyle.keys().hasOnly([
+          'brandIcon',
+          'searchButtonIcon',
+          'myIpButtonIcon',
+          'exportJsonButtonIcon',
+          'adminButtonIcon',
+          'refreshButtonIcon',
+          'copyMarkdownButtonIcon',
+          'exportCsvButtonIcon',
+          'primaryButtonColor',
+          'primaryButtonTextColor',
+          'headerActionColor',
+          'headerActionTextColor',
+          'buttonRadius'
+        ]) &&
+        data.uiStyle.buttonRadius in ['none', 'sm', 'md', 'lg', 'full'] &&
+        data.customElements is list &&
+        data.customElements.size() <= 16 &&
+        (data.customElements.size() == 0 || data.customElements[0] is map) &&
         isValidId(data.updatedByUid) &&
         data.updatedByUid == request.auth.uid &&
         data.updatedAt is timestamp &&
@@ -391,12 +430,14 @@ service cloud.firestore {
           'brandName',
           'brandSubtitle',
           'accentPreset',
-          'tlpLevel',
           'announcementText',
           'showAnnouncementBanner',
           'showTelemetryRibbon',
           'navTabs',
           'sampleTargets',
+          'uiLabels',
+          'uiStyle',
+          'customElements',
           'updatedByUid',
           'updatedAt'
         ]);

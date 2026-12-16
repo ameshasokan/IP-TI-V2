@@ -7,19 +7,27 @@ import type {
   AppliedCustomField,
   AuditLogRecord,
   BuiltInKeyStatus,
+  ButtonRadiusPreset,
   CustomConfigFieldRecord,
   CustomProviderExecutionResult,
   CustomProviderRecord,
+  CustomUiElement,
+  CustomUiElementPlacement,
+  CustomUiElementTone,
+  CustomUiElementType,
   IocMatchHit,
   IocRuleRecord,
   NavTabConfig,
   NavTabId,
   PapLevel,
   SiteDesignConfig,
+  SiteUiLabels,
+  SiteUiStyle,
   SocCaseRecord,
   SocCaseStatus,
   TeamPolicyRecord,
   TlpLevel,
+  UiIconName,
 } from '../src/types/admin.ts';
 import { getSyncedAdminsCount, updateSyncedActiveAdmins } from './firebaseAuth.ts';
 import {
@@ -54,7 +62,7 @@ const DEFAULT_TEAM_POLICY: TeamPolicyRecord = {
   cacheTtlMinutes: 5,
   redactExportsByDefault: false,
   enableCustomProviders: true,
-  requireTlpBanner: true,
+  requireTlpBanner: false,
   autoFlagWatchlistMatches: true,
 };
 
@@ -72,11 +80,231 @@ const DEFAULT_NAV_TABS: NavTabConfig[] = [
   { id: 'admin', label: 'Admin Console', visible: true, order: 10 },
 ];
 
+const DEFAULT_UI_LABELS: SiteUiLabels = {
+  searchButtonLabel: 'Search IP',
+  myIpButtonLabel: 'My IP',
+  samplesButtonLabel: 'Samples',
+  exportJsonButtonLabel: 'Export JSON',
+  exportCsvButtonLabel: 'Export CSV',
+  copyMarkdownButtonLabel: 'Copy Markdown',
+  refreshButtonLabel: 'Refresh Live',
+  adminButtonLabel: 'Admin',
+  jsonToggleLabel: 'JSON',
+  searchPlaceholder: 'IPv4, IPv6, or domain (e.g. 185.220.101.1)',
+  emptyStateHeading:
+    'Enter an IP address to inspect reputation, VPN status, and threat intelligence',
+  emptyStateBody:
+    'Query live geolocation, VPN/Proxy/Tor/Hosting detection, reputation risk score, open ports, CVEs, DNSBL blocklists, and multi-engine threat intelligence.',
+  footerText: '',
+};
+
+const VALID_ELEMENT_TYPES: CustomUiElementType[] = [
+  'callout',
+  'button_link',
+  'metric_card',
+  'info_field',
+  'heading_text',
+  'input_field',
+];
+const VALID_ELEMENT_PLACEMENTS: CustomUiElementPlacement[] = [
+  'top_bar',
+  'home_empty',
+  'report_top',
+  'report_bottom',
+  'sidebar',
+  'footer',
+];
+const VALID_ELEMENT_TONES: CustomUiElementTone[] = [
+  'neutral',
+  'accent',
+  'info',
+  'success',
+  'warning',
+  'danger',
+];
+
+function sanitizeActionUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 300);
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') || trimmed.startsWith('#')) {
+    return trimmed.startsWith('//') ? '' : trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+function normalizeUiLabels(raw: unknown, fallback: SiteUiLabels): SiteUiLabels {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const str = (key: keyof SiteUiLabels, maxLen: number): string => {
+    const val = src[key];
+    if (typeof val !== 'string') return fallback[key];
+    const trimmed = val.trim().slice(0, maxLen);
+    if (key === 'footerText') return trimmed;
+    return trimmed || DEFAULT_UI_LABELS[key];
+  };
+  return {
+    searchButtonLabel: str('searchButtonLabel', 40),
+    myIpButtonLabel: str('myIpButtonLabel', 32),
+    samplesButtonLabel: str('samplesButtonLabel', 32),
+    exportJsonButtonLabel: str('exportJsonButtonLabel', 40),
+    exportCsvButtonLabel: str('exportCsvButtonLabel', 40),
+    copyMarkdownButtonLabel: str('copyMarkdownButtonLabel', 40),
+    refreshButtonLabel: str('refreshButtonLabel', 40),
+    adminButtonLabel: str('adminButtonLabel', 32),
+    jsonToggleLabel: str('jsonToggleLabel', 24),
+    searchPlaceholder: str('searchPlaceholder', 120),
+    emptyStateHeading: str('emptyStateHeading', 180),
+    emptyStateBody: str('emptyStateBody', 320),
+    footerText: str('footerText', 240),
+  };
+}
+
+const DEFAULT_UI_STYLE: SiteUiStyle = {
+  brandIcon: 'crosshair',
+  searchButtonIcon: 'none',
+  myIpButtonIcon: 'locate',
+  exportJsonButtonIcon: 'download',
+  adminButtonIcon: 'lock',
+  refreshButtonIcon: 'refresh',
+  copyMarkdownButtonIcon: 'copy',
+  exportCsvButtonIcon: 'spreadsheet',
+  primaryButtonColor: '#0369a1',
+  primaryButtonTextColor: '#ffffff',
+  headerActionColor: '#0f172a',
+  headerActionTextColor: '#ffffff',
+  buttonRadius: 'md',
+};
+
+const VALID_ICON_NAMES: UiIconName[] = [
+  'crosshair',
+  'shield',
+  'shield_check',
+  'shield_alert',
+  'radar',
+  'globe',
+  'activity',
+  'terminal',
+  'lock',
+  'key',
+  'eye',
+  'flame',
+  'cpu',
+  'zap',
+  'layers',
+  'server',
+  'search',
+  'locate',
+  'download',
+  'refresh',
+  'copy',
+  'spreadsheet',
+  'compass',
+  'bell',
+  'bookmark',
+  'sparkles',
+  'link',
+  'external',
+  'info',
+  'check',
+  'warning',
+  'alert',
+  'none',
+];
+const VALID_BUTTON_RADII: ButtonRadiusPreset[] = ['none', 'sm', 'md', 'lg', 'full'];
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function sanitizeHexColor(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : fallback;
+}
+
+function sanitizeOptionalHexColor(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : '';
+}
+
+function sanitizeIconName(raw: unknown, fallback: UiIconName): UiIconName {
+  return VALID_ICON_NAMES.includes(raw as UiIconName) ? (raw as UiIconName) : fallback;
+}
+
+function normalizeUiStyle(raw: unknown, fallback: SiteUiStyle): SiteUiStyle {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    brandIcon: sanitizeIconName(src.brandIcon, fallback.brandIcon),
+    searchButtonIcon: sanitizeIconName(src.searchButtonIcon, fallback.searchButtonIcon),
+    myIpButtonIcon: sanitizeIconName(src.myIpButtonIcon, fallback.myIpButtonIcon),
+    exportJsonButtonIcon: sanitizeIconName(src.exportJsonButtonIcon, fallback.exportJsonButtonIcon),
+    adminButtonIcon: sanitizeIconName(src.adminButtonIcon, fallback.adminButtonIcon),
+    refreshButtonIcon: sanitizeIconName(src.refreshButtonIcon, fallback.refreshButtonIcon),
+    copyMarkdownButtonIcon: sanitizeIconName(
+      src.copyMarkdownButtonIcon,
+      fallback.copyMarkdownButtonIcon
+    ),
+    exportCsvButtonIcon: sanitizeIconName(src.exportCsvButtonIcon, fallback.exportCsvButtonIcon),
+    primaryButtonColor: sanitizeHexColor(src.primaryButtonColor, fallback.primaryButtonColor),
+    primaryButtonTextColor: sanitizeHexColor(
+      src.primaryButtonTextColor,
+      fallback.primaryButtonTextColor
+    ),
+    headerActionColor: sanitizeHexColor(src.headerActionColor, fallback.headerActionColor),
+    headerActionTextColor: sanitizeHexColor(
+      src.headerActionTextColor,
+      fallback.headerActionTextColor
+    ),
+    buttonRadius: VALID_BUTTON_RADII.includes(src.buttonRadius as ButtonRadiusPreset)
+      ? (src.buttonRadius as ButtonRadiusPreset)
+      : fallback.buttonRadius,
+  };
+}
+
+function normalizeCustomElements(raw: unknown): CustomUiElement[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .slice(0, 16)
+    .map((item, idx) => {
+      const type = VALID_ELEMENT_TYPES.includes(item.type as CustomUiElementType)
+        ? (item.type as CustomUiElementType)
+        : 'callout';
+      const placement = VALID_ELEMENT_PLACEMENTS.includes(
+        item.placement as CustomUiElementPlacement
+      )
+        ? (item.placement as CustomUiElementPlacement)
+        : 'report_top';
+      const tone = VALID_ELEMENT_TONES.includes(item.tone as CustomUiElementTone)
+        ? (item.tone as CustomUiElementTone)
+        : 'neutral';
+      const rawId = typeof item.id === 'string' ? item.id.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+      return {
+        id: rawId.slice(0, 48) || `block_${idx + 1}`,
+        type,
+        placement,
+        title: typeof item.title === 'string' ? item.title.trim().slice(0, 80) : '',
+        content: typeof item.content === 'string' ? item.content.trim().slice(0, 320) : '',
+        actionLabel:
+          typeof item.actionLabel === 'string' ? item.actionLabel.trim().slice(0, 40) : '',
+        actionUrl: sanitizeActionUrl(item.actionUrl),
+        tone,
+        icon: sanitizeIconName(item.icon, 'none'),
+        buttonColor: sanitizeOptionalHexColor(item.buttonColor),
+        visible: typeof item.visible === 'boolean' ? item.visible : true,
+        order: typeof item.order === 'number' && Number.isFinite(item.order) ? item.order : idx,
+      };
+    })
+    .sort((a, b) => a.order - b.order);
+}
+
 const DEFAULT_SITE_DESIGN: SiteDesignConfig = {
   brandName: 'MY - TI',
   brandSubtitle: 'Cyber Threat Intelligence, Forensics & Incident Workbench',
   accentPreset: 'obsidian',
-  tlpLevel: 'TLP:GREEN',
   announcementText: '',
   showAnnouncementBanner: false,
   showTelemetryRibbon: true,
@@ -87,6 +315,9 @@ const DEFAULT_SITE_DESIGN: SiteDesignConfig = {
     { ip: '185.220.101.1', label: '185.220.101.1', tag: 'Tor Exit' },
     { ip: '193.32.126.66', label: '193.32.126.66', tag: 'Sample Host' },
   ],
+  uiLabels: DEFAULT_UI_LABELS,
+  uiStyle: DEFAULT_UI_STYLE,
+  customElements: [],
 };
 
 const VALID_ACCENT_PRESETS: AccentPreset[] = ['obsidian', 'cobalt', 'emerald', 'amber', 'crimson'];
@@ -98,6 +329,9 @@ let activeSiteDesign: SiteDesignConfig = {
   ...DEFAULT_SITE_DESIGN,
   navTabs: DEFAULT_NAV_TABS.map((t) => ({ ...t })),
   sampleTargets: DEFAULT_SITE_DESIGN.sampleTargets.map((s) => ({ ...s })),
+  uiLabels: { ...DEFAULT_UI_LABELS },
+  uiStyle: { ...DEFAULT_UI_STYLE },
+  customElements: [],
 };
 let activePolicy: TeamPolicyRecord = { ...DEFAULT_TEAM_POLICY };
 let syncedIocRules: IocRuleRecord[] = [];
@@ -703,6 +937,9 @@ export function getPublicSiteDesign(): SiteDesignConfig {
     ...activeSiteDesign,
     navTabs: activeSiteDesign.navTabs.map((t) => ({ ...t })),
     sampleTargets: activeSiteDesign.sampleTargets.map((s) => ({ ...s })),
+    uiLabels: { ...activeSiteDesign.uiLabels },
+    uiStyle: { ...activeSiteDesign.uiStyle },
+    customElements: activeSiteDesign.customElements.map((e) => ({ ...e })),
   };
 }
 
@@ -721,9 +958,6 @@ export function updatePublicSiteDesign(
   const accentPreset: AccentPreset = VALID_ACCENT_PRESETS.includes(raw.accentPreset as AccentPreset)
     ? (raw.accentPreset as AccentPreset)
     : activeSiteDesign.accentPreset;
-  const tlpLevel: TlpLevel = VALID_TLP_LEVELS.includes(raw.tlpLevel as TlpLevel)
-    ? (raw.tlpLevel as TlpLevel)
-    : activeSiteDesign.tlpLevel;
   const announcementText =
     typeof raw.announcementText === 'string'
       ? raw.announcementText.trim().slice(0, 240)
@@ -764,11 +998,20 @@ export function updatePublicSiteDesign(
       }));
   }
 
+  const uiLabels = raw.uiLabels
+    ? normalizeUiLabels(raw.uiLabels, activeSiteDesign.uiLabels)
+    : activeSiteDesign.uiLabels;
+  const uiStyle = raw.uiStyle
+    ? normalizeUiStyle(raw.uiStyle, activeSiteDesign.uiStyle)
+    : activeSiteDesign.uiStyle;
+  const customElements = Array.isArray(raw.customElements)
+    ? normalizeCustomElements(raw.customElements)
+    : activeSiteDesign.customElements;
+
   activeSiteDesign = {
     brandName,
     brandSubtitle,
     accentPreset,
-    tlpLevel,
     announcementText,
     showAnnouncementBanner:
       typeof raw.showAnnouncementBanner === 'boolean'
@@ -780,6 +1023,9 @@ export function updatePublicSiteDesign(
         : activeSiteDesign.showTelemetryRibbon,
     navTabs,
     sampleTargets,
+    uiLabels,
+    uiStyle,
+    customElements,
     updatedByUid: actor.uid,
     updatedAt: new Date().toISOString(),
   };
@@ -790,7 +1036,7 @@ export function updatePublicSiteDesign(
     action: 'UPDATE_SITE_DESIGN',
     targetType: 'site_settings',
     targetId: 'design',
-    summary: `Updated site branding (${activeSiteDesign.brandName}), accent (${activeSiteDesign.accentPreset}), TLP (${activeSiteDesign.tlpLevel}) & nav order`,
+    summary: `Updated site branding (${activeSiteDesign.brandName}), accent (${activeSiteDesign.accentPreset}), ${activeSiteDesign.customElements.length} custom blocks & labels`,
   });
 
   return getPublicSiteDesign();
