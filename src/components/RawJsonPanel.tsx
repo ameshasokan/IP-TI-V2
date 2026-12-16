@@ -27,12 +27,12 @@ export function RawJsonPanel({ report, onDownload }: RawJsonPanelProps) {
       aria-label="Raw JSON response"
       className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506]">
-        <div>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 sm:py-2.5 border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506]">
+        <div className="min-w-0">
           <h2 className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
             JSON Response Payload
           </h2>
-          <p className="text-xs font-mono text-slate-500 dark:text-zinc-400">
+          <p className="text-xs font-mono text-slate-500 dark:text-zinc-400 break-all mt-0.5">
             GET /api/lookup?target={encodeURIComponent(report.queriedInput || report.ip)}
           </p>
         </div>
@@ -41,7 +41,7 @@ export function RawJsonPanel({ report, onDownload }: RawJsonPanelProps) {
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#18181B] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 px-3 text-xs font-medium rounded-md border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#18181B] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer whitespace-nowrap"
           >
             {copyStatus === 'copied' ? (
               <>
@@ -64,7 +64,7 @@ export function RawJsonPanel({ report, onDownload }: RawJsonPanelProps) {
           <button
             type="button"
             onClick={onDownload}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-sky-600 text-white hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 px-3 text-xs font-medium rounded-md bg-slate-900 dark:bg-sky-600 text-white hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Download</span>

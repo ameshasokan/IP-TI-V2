@@ -418,7 +418,7 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
             </div>
 
             <div
-              className="inline-flex flex-wrap items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80 self-start sm:self-auto"
+              className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80 self-start sm:self-auto overflow-x-auto no-scrollbar max-w-full"
               role="tablist"
               aria-label="Filter API providers"
             >
@@ -436,7 +436,7 @@ export function ApiUsagePanel({ onInspectIp }: ApiUsagePanelProps) {
                   role="tab"
                   aria-selected={filter === key}
                   onClick={() => setFilter(key)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     filter === key
                       ? 'bg-white dark:bg-[#18181B] text-slate-900 dark:text-zinc-100 shadow-xs'
                       : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'

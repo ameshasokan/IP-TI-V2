@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, ExternalLink } from 'lucide-react';
 import type { GeolocationInfo, ThreatVerdictLevel } from '../types/threatIntel';
-import { formatCoordinates, formatLocalTimeInZone } from '../utils/formatters';
+import { formatCoordinates, formatLocalTimeInZone, isSafeExternalUrl } from '../utils/formatters';
 import { GeoWorldMap } from './GeoWorldMap';
 import { CountryFlag } from './CountryFlag';
 
@@ -23,6 +23,11 @@ export function GeolocationPanel({
   const coordString =
     geolocation.latitude !== null && geolocation.longitude !== null
       ? `${geolocation.latitude.toFixed(4)}, ${geolocation.longitude.toFixed(4)}`
+      : null;
+
+  const googleMapsUrl =
+    geolocation.latitude !== null && geolocation.longitude !== null
+      ? `https://www.google.com/maps?q=${geolocation.latitude.toFixed(5)},${geolocation.longitude.toFixed(5)}`
       : null;
 
   const handleCopyCoords = async () => {
@@ -111,7 +116,7 @@ export function GeolocationPanel({
           embedded
         />
 
-        <div className="grid grid-cols-2 divide-x divide-y divide-slate-200 dark:divide-zinc-800/80 border-t border-slate-200 dark:border-zinc-800/80 text-xs flex-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 sm:divide-x divide-y divide-slate-200 dark:divide-zinc-800/80 border-t border-slate-200 dark:border-zinc-800/80 text-xs flex-1">
           {rows.slice(0, 8).map((row) => (
             <div
               key={row.label}
@@ -133,19 +138,33 @@ export function GeolocationPanel({
                   {row.value}
                 </span>
                 {row.action && (
-                  <button
-                    type="button"
-                    onClick={handleCopyCoords}
-                    aria-label="Copy latitude and longitude"
-                    className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 transition-colors shrink-0 cursor-pointer"
-                    title="Copy coordinates"
-                  >
-                    {copiedCoords ? (
-                      <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCopyCoords}
+                      aria-label="Copy latitude and longitude"
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 transition-colors shrink-0 cursor-pointer"
+                      title="Copy coordinates"
+                    >
+                      {copiedCoords ? (
+                        <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                    </button>
+                    {googleMapsUrl && isSafeExternalUrl(googleMapsUrl) && (
+                      <a
+                        href={googleMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Open coordinates in Google Maps"
+                        title="Open in Google Maps"
+                        className="p-0.5 rounded text-sky-700 dark:text-sky-400 hover:text-sky-900 dark:hover:text-sky-300 transition-colors shrink-0"
+                      >
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      </a>
                     )}
-                  </button>
+                  </>
                 )}
               </div>
             </div>
@@ -197,10 +216,10 @@ export function GeolocationPanel({
             {rows.map((row) => (
               <div
                 key={row.label}
-                className="flex items-center justify-between gap-4 px-4 py-2 text-xs hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
+                className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2.5 sm:py-2 text-xs hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
               >
                 <dt className="text-slate-500 dark:text-zinc-400 shrink-0">{row.label}</dt>
-                <dd className="flex items-center gap-2 text-right min-w-0">
+                <dd className="flex items-center gap-2 text-left sm:text-right min-w-0 max-w-full">
                   {row.label === 'Country' && geolocation.countryCode && (
                     <CountryFlag
                       countryCode={geolocation.countryCode}
@@ -208,26 +227,40 @@ export function GeolocationPanel({
                     />
                   )}
                   <span
-                    className={`truncate text-slate-900 dark:text-zinc-100 ${
+                    className={`break-words text-slate-900 dark:text-zinc-100 ${
                       row.mono ? 'font-mono tabular-nums' : 'font-medium'
                     }`}
                   >
                     {row.value}
                   </span>
                   {row.action && (
-                    <button
-                      type="button"
-                      onClick={handleCopyCoords}
-                      aria-label="Copy latitude and longitude"
-                      className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 transition-colors shrink-0 cursor-pointer"
-                      title="Copy coordinates"
-                    >
-                      {copiedCoords ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleCopyCoords}
+                        aria-label="Copy latitude and longitude"
+                        className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 transition-colors shrink-0 cursor-pointer"
+                        title="Copy coordinates"
+                      >
+                        {copiedCoords ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      {googleMapsUrl && isSafeExternalUrl(googleMapsUrl) && (
+                        <a
+                          href={googleMapsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Open coordinates in Google Maps"
+                          title="Open in Google Maps"
+                          className="p-0.5 rounded text-sky-700 dark:text-sky-400 hover:text-sky-900 dark:hover:text-sky-300 transition-colors shrink-0"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </a>
                       )}
-                    </button>
+                    </>
                   )}
                 </dd>
               </div>

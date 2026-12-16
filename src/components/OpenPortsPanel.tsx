@@ -98,7 +98,7 @@ export function OpenPortsPanel({
           {openPorts.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <div
-                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80"
+                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80 overflow-x-auto no-scrollbar max-w-full"
                 role="tablist"
                 aria-label="Filter ports by exposure level"
               >
@@ -116,7 +116,7 @@ export function OpenPortsPanel({
                     role="tab"
                     aria-selected={exposureFilter === key}
                     onClick={() => setExposureFilter(key)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       exposureFilter === key
                         ? 'bg-white dark:bg-[#18181B] text-slate-900 dark:text-zinc-100 shadow-xs'
                         : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
@@ -166,62 +166,101 @@ export function OpenPortsPanel({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] text-xs font-medium text-slate-500 dark:text-zinc-400">
-                    <th className="py-2 pl-4 pr-3 text-right w-24">Port</th>
-                    <th className="py-2 px-3 w-24">Protocol</th>
-                    <th className="py-2 px-3 w-36">Service</th>
-                    <th className="py-2 px-3 w-36">Category</th>
-                    <th className="py-2 px-3 w-32">Exposure</th>
-                    <th className="py-2 pl-3 pr-4">Analyst Note</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs">
-                  {filteredPorts.map((item) => (
-                    <tr
-                      key={item.port}
-                      className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/70 transition-colors"
-                    >
-                      <td className="py-2 pl-4 pr-3 text-right font-mono font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
-                        {item.port}
-                      </td>
-                      <td className="py-2 px-3 font-mono text-slate-600 dark:text-zinc-400">
-                        {item.protocol}
-                      </td>
-                      <td className="py-2 px-3 font-medium text-slate-900 dark:text-zinc-100 whitespace-nowrap">
-                        {item.service}
-                      </td>
-                      <td className="py-2 px-3 text-slate-600 dark:text-zinc-400 whitespace-nowrap">
-                        {item.category}
-                      </td>
-                      <td className="py-2 px-3 whitespace-nowrap">
-                        {item.exposure === 'high' ? (
-                          <span className="inline-flex items-center gap-1.5 font-medium text-red-700 dark:text-red-400">
-                            <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            High
-                          </span>
-                        ) : item.exposure === 'elevated' ? (
-                          <span className="inline-flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-400">
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            Elevated
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 dark:text-zinc-400">
-                            <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            Standard
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2 pl-3 pr-4 text-slate-600 dark:text-zinc-400">
-                        {item.note}
-                      </td>
+            <>
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] text-xs font-medium text-slate-500 dark:text-zinc-400">
+                      <th className="py-2 pl-4 pr-3 text-right w-24">Port</th>
+                      <th className="py-2 px-3 w-24">Protocol</th>
+                      <th className="py-2 px-3 w-36">Service</th>
+                      <th className="py-2 px-3 w-36">Category</th>
+                      <th className="py-2 px-3 w-32">Exposure</th>
+                      <th className="py-2 pl-3 pr-4">Analyst Note</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs">
+                    {filteredPorts.map((item) => (
+                      <tr
+                        key={item.port}
+                        className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/70 transition-colors"
+                      >
+                        <td className="py-2 pl-4 pr-3 text-right font-mono font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
+                          {item.port}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-slate-600 dark:text-zinc-400">
+                          {item.protocol}
+                        </td>
+                        <td className="py-2 px-3 font-medium text-slate-900 dark:text-zinc-100 whitespace-nowrap">
+                          {item.service}
+                        </td>
+                        <td className="py-2 px-3 text-slate-600 dark:text-zinc-400 whitespace-nowrap">
+                          {item.category}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          {item.exposure === 'high' ? (
+                            <span className="inline-flex items-center gap-1.5 font-medium text-red-700 dark:text-red-400">
+                              <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              High
+                            </span>
+                          ) : item.exposure === 'elevated' ? (
+                            <span className="inline-flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-400">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              Elevated
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 dark:text-zinc-400">
+                              <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              Standard
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 pl-3 pr-4 text-slate-600 dark:text-zinc-400">
+                          {item.note}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Stacked Cards */}
+              <div className="md:hidden divide-y divide-slate-200 dark:divide-zinc-800/80">
+                {filteredPorts.map((item) => (
+                  <div key={item.port} className="p-3.5 space-y-1 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
+                          {item.port}/{item.protocol}
+                        </span>
+                        <span className="font-medium text-slate-800 dark:text-zinc-200 truncate">
+                          {item.service}
+                        </span>
+                      </div>
+                      {item.exposure === 'high' ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-red-700 dark:text-red-400 shrink-0">
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          High
+                        </span>
+                      ) : item.exposure === 'elevated' ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-400 shrink-0">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          Elevated
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-zinc-400 shrink-0">
+                          <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          Standard
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      {item.category} · {item.note}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -237,42 +276,63 @@ export function OpenPortsPanel({
               {cpes.length} Common Platform Enumeration identifier{cpes.length === 1 ? '' : 's'} detected in service banners
             </p>
           </div>
-          <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] text-xs font-medium text-slate-500 dark:text-zinc-400">
-                  <th className="py-2 pl-4 pr-3">Vendor</th>
-                  <th className="py-2 px-3">Product</th>
-                  <th className="py-2 px-3">Version</th>
-                  <th className="py-2 px-3">Type</th>
-                  <th className="py-2 pl-3 pr-4">CPE Identifier</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs">
-                {cpes.map((cpe) => (
-                  <tr
-                    key={cpe.raw}
-                    className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/70 transition-colors"
-                  >
-                    <td className="py-2 pl-4 pr-3 font-medium text-slate-900 dark:text-zinc-100 whitespace-nowrap">
-                      {cpe.vendor}
-                    </td>
-                    <td className="py-2 px-3 text-slate-800 dark:text-zinc-200 whitespace-nowrap">
-                      {cpe.product}
-                    </td>
-                    <td className="py-2 px-3 font-mono text-slate-700 dark:text-zinc-300">
-                      {cpe.version ?? 'Unspecified'}
-                    </td>
-                    <td className="py-2 px-3 text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                      {cpe.part}
-                    </td>
-                    <td className="py-2 pl-3 pr-4 font-mono text-slate-500 dark:text-zinc-400 truncate max-w-md">
-                      {cpe.raw}
-                    </td>
+          <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] overflow-hidden">
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] text-xs font-medium text-slate-500 dark:text-zinc-400">
+                    <th className="py-2 pl-4 pr-3">Vendor</th>
+                    <th className="py-2 px-3">Product</th>
+                    <th className="py-2 px-3">Version</th>
+                    <th className="py-2 px-3">Type</th>
+                    <th className="py-2 pl-3 pr-4">CPE Identifier</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs">
+                  {cpes.map((cpe) => (
+                    <tr
+                      key={cpe.raw}
+                      className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/70 transition-colors"
+                    >
+                      <td className="py-2 pl-4 pr-3 font-medium text-slate-900 dark:text-zinc-100 whitespace-nowrap">
+                        {cpe.vendor}
+                      </td>
+                      <td className="py-2 px-3 text-slate-800 dark:text-zinc-200 whitespace-nowrap">
+                        {cpe.product}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-slate-700 dark:text-zinc-300">
+                        {cpe.version ?? 'Unspecified'}
+                      </td>
+                      <td className="py-2 px-3 text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                        {cpe.part}
+                      </td>
+                      <td className="py-2 pl-3 pr-4 font-mono text-slate-500 dark:text-zinc-400 truncate max-w-md">
+                        {cpe.raw}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile CPE Cards */}
+            <div className="md:hidden divide-y divide-slate-200 dark:divide-zinc-800/80">
+              {cpes.map((cpe) => (
+                <div key={cpe.raw} className="p-3.5 space-y-1 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900 dark:text-zinc-100">
+                      {cpe.vendor} {cpe.product}
+                    </span>
+                    <span className="font-mono text-slate-700 dark:text-zinc-300 shrink-0">
+                      {cpe.version ?? 'Unspecified'}
+                    </span>
+                  </div>
+                  <p className="font-mono text-[11px] text-slate-500 dark:text-zinc-400 break-all">
+                    {cpe.part} · {cpe.raw}
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

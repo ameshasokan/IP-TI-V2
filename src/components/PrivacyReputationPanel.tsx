@@ -427,10 +427,10 @@ export function PrivacyReputationPanel({
             {reputationSignals.map((sig) => (
               <div
                 key={sig.label}
-                className="flex items-center justify-between gap-4 px-4 py-2.5 hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
+                className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2.5 hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
               >
                 <dt className="text-slate-500 dark:text-zinc-400 shrink-0">{sig.label}</dt>
-                <dd className="text-right font-medium min-w-0 truncate">
+                <dd className="text-left sm:text-right font-medium min-w-0 max-w-full break-words">
                   {sig.tone === 'red' ? (
                     <span className="inline-flex items-center gap-1.5 font-semibold text-red-700 dark:text-red-400">
                       <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

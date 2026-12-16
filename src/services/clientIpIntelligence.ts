@@ -551,22 +551,56 @@ function extractRdapDetails(rdap: Record<string, unknown> | null, ip: string) {
  * (never returns a backend datacenter / Cloud Run IP).
  */
 export async function lookupMyIpClient(): Promise<string> {
-  const ipify = await fetchJsonSafe<{ ip?: string }>('https://api.ipify.org?format=json', 'ipify');
-  if (ipify.ok && ipify.data?.ip && detectIpVersion(ipify.data.ip) !== 0) {
-    return ipify.data.ip;
-  }
+  const probe = async (url: string, providerId: string): Promise<string> => {
+    const startedAt = performance.now();
+    try {
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(3500),
+        headers: { Accept: 'application/json' },
+      });
+      const latencyMs = Math.round(performance.now() - startedAt);
+      if (!res.ok) {
+        recordClientProviderCall({
+          providerId,
+          ok: false,
+          status: res.status,
+          latencyMs,
+        });
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as { ip?: string };
+      if (!data?.ip || detectIpVersion(data.ip) === 0) {
+        throw new Error('Invalid IP payload');
+      }
+      recordClientProviderCall({
+        providerId,
+        ok: true,
+        status: res.status,
+        latencyMs,
+      });
+      return data.ip;
+    } catch (err) {
+      if (!(err instanceof Error && err.message.startsWith('HTTP '))) {
+        recordClientProviderCall({
+          providerId,
+          ok: false,
+          status: 0,
+          latencyMs: Math.round(performance.now() - startedAt),
+        });
+      }
+      throw err;
+    }
+  };
 
-  const ipinfo = await fetchJsonSafe<{ ip?: string }>('https://ipinfo.io/json', 'ipinfo');
-  if (ipinfo.ok && ipinfo.data?.ip && detectIpVersion(ipinfo.data.ip) !== 0) {
-    return ipinfo.data.ip;
+  try {
+    return await Promise.any([
+      probe('https://api.ipify.org?format=json', 'ipify'),
+      probe('https://ipinfo.io/json', 'ipinfo'),
+      probe('https://ipwho.is/', 'ipwhois'),
+    ]);
+  } catch {
+    throw new Error('Could not determine your public IP address.');
   }
-
-  const ipwhois = await fetchJsonSafe<{ ip?: string }>('https://ipwho.is/', 'ipwhois');
-  if (ipwhois.ok && ipwhois.data?.ip && detectIpVersion(ipwhois.data.ip) !== 0) {
-    return ipwhois.data.ip;
-  }
-
-  throw new Error('Could not determine your public IP address.');
 }
 
 export async function lookupIpIntelligenceClient(rawInput: string): Promise<IpIntelligenceReport> {

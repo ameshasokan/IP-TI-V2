@@ -32,7 +32,7 @@ import {
 import { getRuntimeEnv } from './runtimeEnv.ts';
 
 const USER_AGENT = 'MY-TI-Workbench/1.0';
-const FETCH_TIMEOUT_MS = 6500;
+const FETCH_TIMEOUT_MS = 4800;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
 

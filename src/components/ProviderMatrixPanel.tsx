@@ -67,7 +67,7 @@ export function ProviderMatrixPanel({
 
         {flaggedCount > 0 && (
           <div
-            className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80 self-start sm:self-auto"
+            className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80 self-start sm:self-auto overflow-x-auto no-scrollbar max-w-full"
             role="tablist"
             aria-label="Filter active intelligence engines"
           >
@@ -83,7 +83,7 @@ export function ProviderMatrixPanel({
                 role="tab"
                 aria-selected={filter === key}
                 onClick={() => setFilter(key)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === key
                     ? 'bg-white dark:bg-[#18181B] text-slate-900 dark:text-zinc-100 shadow-xs'
                     : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
@@ -97,7 +97,8 @@ export function ProviderMatrixPanel({
       </div>
 
       <div className="border border-slate-200/90 dark:border-zinc-800/80 rounded-xl bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Desktop / Tablet Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506] text-xs font-medium text-slate-500 dark:text-zinc-400">
@@ -179,6 +180,78 @@ export function ProviderMatrixPanel({
               ))}
             </tbody>
           </table>
+        </div>
+
+        {/* Mobile Card Stack */}
+        <div className="md:hidden divide-y divide-slate-200 dark:divide-zinc-800/80">
+          {filtered.map((engine) => (
+            <div key={engine.id} className="p-3.5 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                    {engine.name}
+                  </p>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                    {engine.verdict === 'malicious' ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-red-700 dark:text-red-400">
+                        <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Malicious / High
+                      </span>
+                    ) : engine.verdict === 'suspicious' ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Suspicious
+                      </span>
+                    ) : engine.verdict === 'benign' ? (
+                      <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Benign / Indexed
+                      </span>
+                    ) : engine.verdict === 'clean' ? (
+                      <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Clean
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 font-medium text-slate-500 dark:text-zinc-400">
+                        <HelpCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Not Observed
+                      </span>
+                    )}
+                    {engine.score && (
+                      <>
+                        <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums text-slate-800 dark:text-zinc-200">
+                          {engine.score}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {isSafeExternalUrl(engine.lookupUrl) && (
+                  <a
+                    href={engine.lookupUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-medium rounded-md border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#050506] text-sky-700 dark:text-sky-400 shrink-0"
+                  >
+                    <span>Inspect</span>
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+
+              <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
+                {engine.summary}
+              </p>
+              {engine.highlights.length > 0 && (
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-snug break-words">
+                  {engine.highlights.join(' · ')}
+                </p>
+              )}
+            </div>
+          ))}
         </div>
       </div>
     </section>

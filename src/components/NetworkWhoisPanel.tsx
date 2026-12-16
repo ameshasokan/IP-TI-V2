@@ -153,10 +153,10 @@ export function NetworkWhoisPanel({ network, sources }: NetworkWhoisPanelProps) 
             {routingRows.map((row) => (
               <div
                 key={row.label}
-                className="flex items-center justify-between gap-4 px-4 py-2 hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
+                className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2.5 sm:py-2 hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
               >
                 <dt className="text-slate-500 dark:text-zinc-400 shrink-0">{row.label}</dt>
-                <dd className="flex items-center gap-2 min-w-0 text-right">
+                <dd className="flex items-center gap-2 min-w-0 max-w-full text-left sm:text-right">
                   {(row.label === 'Organization' || row.label === 'ISP / Carrier') &&
                     row.value !== '—' && (
                       <CompanyIcon
@@ -166,8 +166,8 @@ export function NetworkWhoisPanel({ network, sources }: NetworkWhoisPanelProps) 
                       />
                     )}
                   <span
-                    className={`truncate text-slate-900 dark:text-zinc-100 ${
-                      row.mono ? 'font-mono' : 'font-medium'
+                    className={`break-words text-slate-900 dark:text-zinc-100 ${
+                      row.mono ? 'font-mono break-all' : 'font-medium'
                     }`}
                   >
                     {row.value}
@@ -228,10 +228,10 @@ export function NetworkWhoisPanel({ network, sources }: NetworkWhoisPanelProps) 
             {registryRows.map((row) => (
               <div
                 key={row.label}
-                className="flex items-center justify-between gap-4 px-4 py-2 hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
+                className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2.5 sm:py-2 hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
               >
                 <dt className="text-slate-500 dark:text-zinc-400 shrink-0">{row.label}</dt>
-                <dd className="flex items-center gap-1.5 min-w-0 text-right">
+                <dd className="flex items-center gap-1.5 min-w-0 max-w-full text-left sm:text-right">
                   {row.label === 'Registrant Org' && network.rdapOrg && (
                     <CompanyIcon
                       name={network.rdapOrg}
@@ -243,8 +243,8 @@ export function NetworkWhoisPanel({ network, sources }: NetworkWhoisPanelProps) 
                     <CountryFlag countryCode={network.rdapCountry} />
                   )}
                   <span
-                    className={`truncate text-slate-900 dark:text-zinc-100 ${
-                      row.mono ? 'font-mono' : 'font-medium'
+                    className={`break-words text-slate-900 dark:text-zinc-100 ${
+                      row.mono ? 'font-mono break-all' : 'font-medium'
                     }`}
                   >
                     {row.value}
@@ -317,10 +317,10 @@ export function NetworkWhoisPanel({ network, sources }: NetworkWhoisPanelProps) 
             {domainRows.map((row) => (
               <div
                 key={row.label}
-                className="flex items-center justify-between gap-4 px-4 py-2 hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
+                className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2.5 sm:py-2 hover:bg-slate-50/70 dark:hover:bg-zinc-900/70 transition-colors"
               >
                 <dt className="text-slate-500 dark:text-zinc-400 shrink-0">{row.label}</dt>
-                <dd className="flex items-center gap-1.5 min-w-0 text-right">
+                <dd className="flex items-center gap-1.5 min-w-0 max-w-full text-left sm:text-right">
                   {row.label === 'Registrar' && domainWhois.registrar && (
                     <CompanyIcon
                       name={domainWhois.registrar}
@@ -332,8 +332,8 @@ export function NetworkWhoisPanel({ network, sources }: NetworkWhoisPanelProps) 
                     <CountryFlag countryCode={domainWhois.registrantCountry} />
                   )}
                   <span
-                    className={`truncate text-slate-900 dark:text-zinc-100 ${
-                      row.mono ? 'font-mono' : 'font-medium'
+                    className={`break-words text-slate-900 dark:text-zinc-100 ${
+                      row.mono ? 'font-mono break-all' : 'font-medium'
                     }`}
                   >
                     {row.value}

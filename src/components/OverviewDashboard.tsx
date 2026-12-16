@@ -205,10 +205,29 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
     },
   ];
 
-  const liveEngines = threatReports.providers.filter((p) => p.status === 'live');
+  const verdictPriority: Record<ProviderVerdict, number> = {
+    malicious: 0,
+    suspicious: 1,
+    benign: 2,
+    clean: 3,
+    unobserved: 4,
+    unconfigured: 5,
+  };
+  const liveEngines = threatReports.providers
+    .filter((p) => p.status === 'live')
+    .slice()
+    .sort((a, b) => verdictPriority[a.verdict] - verdictPriority[b.verdict]);
   const flaggedEngines = liveEngines.filter(
     (p) => p.verdict === 'malicious' || p.verdict === 'suspicious'
   );
+  const exposurePriority: Record<'high' | 'elevated' | 'standard', number> = {
+    high: 0,
+    elevated: 1,
+    standard: 2,
+  };
+  const prioritizedPorts = openPorts
+    .slice()
+    .sort((a, b) => exposurePriority[a.exposure] - exposurePriority[b.exposure] || a.port - b.port);
   const listedDnsbl = threatReports.dnsbl.checks.filter((c) => c.status === 'listed');
   const listedCommunity = threatReports.communityFeeds.filter((f) => f.listed);
 
@@ -219,6 +238,11 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
   const coordString =
     geolocation.latitude !== null && geolocation.longitude !== null
       ? `${geolocation.latitude.toFixed(4)}, ${geolocation.longitude.toFixed(4)}`
+      : null;
+
+  const googleMapsUrl =
+    geolocation.latitude !== null && geolocation.longitude !== null
+      ? `https://www.google.com/maps?q=${geolocation.latitude.toFixed(5)},${geolocation.longitude.toFixed(5)}`
       : null;
 
   const localTime = formatLocalTimeInZone(geolocation.timezoneId);
@@ -584,10 +608,10 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
           </div>
 
           <dl className="divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs flex-1">
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">DNSBL Checks</dt>
               <dd
-                className={`text-right font-medium truncate ${
+                className={`text-left sm:text-right font-medium break-words ${
                   listedDnsbl.length > 0
                     ? 'text-red-700 dark:text-red-400 font-semibold'
                     : 'text-emerald-700 dark:text-emerald-400'
@@ -601,10 +625,10 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
               </dd>
             </div>
 
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Botnet / C2 Feeds</dt>
               <dd
-                className={`text-right font-medium truncate ${
+                className={`text-left sm:text-right font-medium break-words ${
                   listedCommunity.length > 0
                     ? 'text-red-700 dark:text-red-400 font-semibold'
                     : 'text-emerald-700 dark:text-emerald-400'
@@ -619,9 +643,9 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
             </div>
 
             {threatReports.pulsedive.available && (
-              <div className="flex items-center justify-between gap-4 px-4 py-2">
+              <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
                 <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Pulsedive</dt>
-                <dd className="text-right font-mono text-slate-800 dark:text-zinc-200 truncate">
+                <dd className="text-left sm:text-right font-mono text-slate-800 dark:text-zinc-200 break-words">
                   Risk: {(threatReports.pulsedive.risk ?? 'none').toUpperCase()} ·{' '}
                   {threatReports.pulsedive.threats.length} threats ·{' '}
                   {threatReports.pulsedive.feeds.length} feeds
@@ -630,9 +654,9 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
             )}
 
             {threatReports.otx.validations.length > 0 && (
-              <div className="flex items-center justify-between gap-4 px-4 py-2">
+              <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
                 <dt className="text-slate-500 dark:text-zinc-400 shrink-0">OTX Validation</dt>
-                <dd className="text-right text-emerald-700 dark:text-emerald-400 font-medium truncate">
+                <dd className="text-left sm:text-right text-emerald-700 dark:text-emerald-400 font-medium break-words">
                   {threatReports.otx.validations.map((v) => v.name).join(', ')}
                 </dd>
               </div>
@@ -701,63 +725,77 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
           </div>
 
           <dl className="divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs flex-1">
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Location</dt>
-              <dd className="flex items-center justify-end gap-1.5 min-w-0 text-right font-medium text-slate-900 dark:text-zinc-100">
+              <dd className="flex items-center sm:justify-end gap-1.5 min-w-0 text-left sm:text-right font-medium text-slate-900 dark:text-zinc-100">
                 {geolocation.countryCode && (
                   <CountryFlag
                     countryCode={geolocation.countryCode}
                     countryName={geolocation.country}
                   />
                 )}
-                <span className="truncate">
+                <span className="break-words">
                   {locationLine}
                   {geolocation.postal ? ` · ${geolocation.postal}` : ''}
                 </span>
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Coordinates</dt>
-              <dd className="flex items-center gap-1.5 text-right min-w-0">
-                <span className="font-mono text-slate-800 dark:text-zinc-200 tabular-nums truncate">
+              <dd className="flex items-center gap-1.5 text-left sm:text-right min-w-0">
+                <span className="font-mono text-slate-800 dark:text-zinc-200 tabular-nums">
                   {formatCoordinates(geolocation.latitude, geolocation.longitude)}
                 </span>
                 {coordString && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy('coords', coordString)}
-                    aria-label="Copy coordinates"
-                    title="Copy coordinates"
-                    className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 transition-colors shrink-0 cursor-pointer"
-                  >
-                    {copiedField === 'coords' ? (
-                      <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('coords', coordString)}
+                      aria-label="Copy coordinates"
+                      title="Copy coordinates"
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 transition-colors shrink-0 cursor-pointer"
+                    >
+                      {copiedField === 'coords' ? (
+                        <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                    </button>
+                    {googleMapsUrl && isSafeExternalUrl(googleMapsUrl) && (
+                      <a
+                        href={googleMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Open coordinates in Google Maps"
+                        title="Open in Google Maps"
+                        className="p-0.5 rounded text-sky-700 dark:text-sky-400 hover:text-sky-900 dark:hover:text-sky-300 transition-colors shrink-0"
+                      >
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      </a>
                     )}
-                  </button>
+                  </>
                 )}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Timezone / Local</dt>
-              <dd className="text-right font-mono text-slate-700 dark:text-zinc-300 tabular-nums truncate">
+              <dd className="text-left sm:text-right font-mono text-slate-700 dark:text-zinc-300 tabular-nums break-words">
                 {geolocation.timezoneId
                   ? `${geolocation.timezoneId}${localTime !== '—' ? ` · ${localTime}` : ''}`
                   : '—'}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Continent / Currency</dt>
-              <dd className="text-right text-slate-700 dark:text-zinc-300 truncate">
+              <dd className="text-left sm:text-right text-slate-700 dark:text-zinc-300 break-words">
                 {geolocation.continent ?? '—'}
                 {geolocation.currencyCode ? ` · ${geolocation.currencyCode}` : ''}
                 {geolocation.isEu !== null ? (geolocation.isEu ? ' · EU' : ' · Non-EU') : ''}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">ASN &amp; ISP</dt>
-              <dd className="flex items-center justify-end gap-1.5 min-w-0 text-right font-medium text-slate-900 dark:text-zinc-100">
+              <dd className="flex items-center sm:justify-end gap-1.5 min-w-0 text-left sm:text-right font-medium text-slate-900 dark:text-zinc-100">
                 {(network.isp || network.org) && (
                   <CompanyIcon
                     name={network.isp ?? network.org}
@@ -765,22 +803,22 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
                     className="w-3.5 h-3.5"
                   />
                 )}
-                <span className="truncate">
+                <span className="break-words">
                   {network.asn ? `${network.asn} · ` : ''}
                   {network.isp ?? network.org ?? 'Unavailable'}
                 </span>
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">BGP Prefix / Domain</dt>
-              <dd className="text-right font-mono text-slate-700 dark:text-zinc-300 truncate">
+              <dd className="text-left sm:text-right font-mono text-slate-700 dark:text-zinc-300 break-all">
                 {network.announcedPrefix ?? '—'}
                 {network.domain ? ` · ${network.domain}` : ''}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Reverse DNS / Hosts</dt>
-              <dd className="text-right font-mono text-slate-700 dark:text-zinc-300 truncate">
+              <dd className="text-left sm:text-right font-mono text-slate-700 dark:text-zinc-300 break-all">
                 {network.hostnames.length > 0
                   ? network.hostnames.slice(0, 2).join(', ') +
                     (network.hostnames.length > 2 ? ` +${network.hostnames.length - 2}` : '')
@@ -795,8 +833,8 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
           aria-labelledby="ov-whois"
           className="lg:col-span-6 rounded-xl border border-slate-200/90 dark:border-zinc-800/80 bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] overflow-hidden flex flex-col"
         >
-          <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506]">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2.5 border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506]">
+            <div className="flex items-center gap-2 min-w-0">
               <h2
                 id="ov-whois"
                 className="text-xs font-semibold text-slate-900 dark:text-zinc-100 whitespace-nowrap"
@@ -804,12 +842,12 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
                 WHOIS &amp; RDAP Registry
               </h2>
               {network.rir && (
-                <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 truncate">
+                <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
                   {network.rir}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
               {isSafeExternalUrl(network.whoisComUrl) && !report.isPrivateOrReserved && (
                 <a
                   href={network.whoisComUrl!}
@@ -845,11 +883,11 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
 
           <dl className="divide-y divide-slate-200 dark:divide-zinc-800/80 text-xs flex-1">
             {network.domainWhois && (
-              <div className="px-4 py-2 bg-sky-50/40 dark:bg-sky-500/[0.04] flex items-center justify-between gap-4">
+              <div className="px-4 py-2 bg-sky-50/40 dark:bg-sky-500/[0.04] flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                 <dt className="text-slate-600 dark:text-zinc-300 font-medium shrink-0">
                   Domain WHOIS
                 </dt>
-                <dd className="flex items-center gap-2 min-w-0 text-right">
+                <dd className="flex items-center gap-2 min-w-0 text-left sm:text-right">
                   {network.domainWhois.registrar && (
                     <CompanyIcon
                       name={network.domainWhois.registrar}
@@ -857,7 +895,7 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
                       className="w-3.5 h-3.5"
                     />
                   )}
-                  <span className="font-mono font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                  <span className="font-mono font-semibold text-slate-900 dark:text-zinc-100 break-words">
                     {network.domainWhois.domain}
                     {network.domainWhois.registrar ? ` · ${network.domainWhois.registrar}` : ''}
                     {network.domainWhois.expiresOn
@@ -878,9 +916,9 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
                 </dd>
               </div>
             )}
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Registrant Org</dt>
-              <dd className="flex items-center justify-end gap-1.5 min-w-0 text-right font-medium text-slate-900 dark:text-zinc-100">
+              <dd className="flex flex-wrap items-center sm:justify-end gap-1.5 min-w-0 text-left sm:text-right font-medium text-slate-900 dark:text-zinc-100">
                 {(network.rdapOrg || network.org) && (
                   <CompanyIcon
                     name={network.rdapOrg ?? network.org}
@@ -888,7 +926,7 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
                     className="w-3.5 h-3.5"
                   />
                 )}
-                <span className="truncate">
+                <span className="break-words">
                   {network.rdapOrg ?? network.org ?? '—'}
                 </span>
                 {network.rdapCountry && (
@@ -899,47 +937,47 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
                 )}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">WHOIS Server / Type</dt>
-              <dd className="text-right font-mono text-slate-700 dark:text-zinc-300 truncate">
+              <dd className="text-left sm:text-right font-mono text-slate-700 dark:text-zinc-300 break-all">
                 {network.whoisServer ?? '—'}
                 {network.rdapType ? ` · ${network.rdapType}` : ''}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Net Name / Handle</dt>
-              <dd className="text-right font-mono text-slate-800 dark:text-zinc-200 truncate">
+              <dd className="text-left sm:text-right font-mono text-slate-800 dark:text-zinc-200 break-all">
                 {network.rdapName ?? '—'}
                 {network.rdapHandle ? ` · ${network.rdapHandle}` : ''}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">IP Range / CIDRs</dt>
-              <dd className="text-right font-mono text-slate-700 dark:text-zinc-300 tabular-nums truncate">
+              <dd className="text-left sm:text-right font-mono text-slate-700 dark:text-zinc-300 tabular-nums break-all">
                 {network.rdapRange ?? (network.rdapCidrs.length > 0 ? network.rdapCidrs.join(', ') : '—')}
               </dd>
             </div>
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Registered / Updated</dt>
-              <dd className="text-right font-mono text-slate-700 dark:text-zinc-300 tabular-nums truncate">
+              <dd className="text-left sm:text-right font-mono text-slate-700 dark:text-zinc-300 tabular-nums break-words">
                 {network.rdapRegisteredAt ? formatDateShort(network.rdapRegisteredAt) : '—'}
                 {network.rdapUpdatedAt ? ` · Updated ${formatDateShort(network.rdapUpdatedAt)}` : ''}
               </dd>
             </div>
             {(network.whoisMaintainer || network.whoisTechContacts.length > 0) && (
-              <div className="flex items-center justify-between gap-4 px-4 py-2">
+              <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
                 <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Maintainer / Handles</dt>
-                <dd className="text-right font-mono text-slate-700 dark:text-zinc-300 truncate">
+                <dd className="text-left sm:text-right font-mono text-slate-700 dark:text-zinc-300 break-all">
                   {[network.whoisMaintainer, ...network.whoisTechContacts.slice(0, 2)]
                     .filter(Boolean)
                     .join(' · ')}
                 </dd>
               </div>
             )}
-            <div className="flex items-center justify-between gap-4 px-4 py-2">
+            <div className="flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 px-4 py-2">
               <dt className="text-slate-500 dark:text-zinc-400 shrink-0">Abuse Email</dt>
-              <dd className="flex items-center gap-1.5 min-w-0 text-right">
-                <span className="font-mono text-slate-800 dark:text-zinc-200 truncate">
+              <dd className="flex items-center gap-1.5 min-w-0 text-left sm:text-right">
+                <span className="font-mono text-slate-800 dark:text-zinc-200 break-all">
                   {network.abuseEmail ?? '—'}
                 </span>
                 {network.abuseEmail && (
@@ -960,7 +998,7 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
               </dd>
             </div>
             {(network.rdapAddress || network.whoisDescr[0] || network.rdapRemarks[0]) && (
-              <div className="px-4 py-2 text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+              <div className="px-4 py-2 text-[11px] text-slate-500 dark:text-zinc-400 break-words">
                 <span className="font-medium text-slate-700 dark:text-zinc-300">
                   {network.rdapAddress ? 'Address: ' : 'Note: '}
                 </span>
@@ -976,15 +1014,15 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
         aria-labelledby="ov-ports"
         className="rounded-xl border border-slate-200/90 dark:border-zinc-800/80 bg-white dark:bg-[#0A0A0C] shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.035)] overflow-hidden"
       >
-        <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506]">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2.5 border-b border-slate-200 dark:border-zinc-800/80 bg-slate-50 dark:bg-[#050506]">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
             <h2
               id="ov-ports"
               className="text-xs font-semibold text-slate-900 dark:text-zinc-100 whitespace-nowrap"
             >
               Open Ports, Software (CPE) &amp; Vulnerabilities
             </h2>
-            <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 tabular-nums truncate">
+            <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 tabular-nums">
               {openPorts.length} ports · {cpes.length} CPEs · {vulnerabilities.length} CVEs
             </span>
           </div>
@@ -1025,7 +1063,7 @@ export function OverviewDashboard({ report, onNavigate }: OverviewDashboardProps
                 </div>
                 {openPorts.length > 0 ? (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                    {openPorts.slice(0, 9).map((p) => (
+                    {prioritizedPorts.slice(0, 9).map((p) => (
                       <div
                         key={p.port}
                         className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-xs ${

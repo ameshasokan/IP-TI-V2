@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowUpRight,
   Braces,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Copy,
   FileSpreadsheet,
@@ -27,7 +29,6 @@ import type {
   IpIntelligenceReport,
   ThreatVerdictLevel,
 } from '../types/threatIntel';
-import { lookupIpIntelligenceBatchClient } from '../services/clientIpIntelligence';
 import {
   buildBatchCsv,
   buildBatchMarkdown,
@@ -36,7 +37,7 @@ import {
 import { CountryFlag } from './CountryFlag';
 
 export const MAX_BATCH_TARGETS = 50;
-const CHUNK_SIZE = 5;
+const CHUNK_SIZE = 10;
 
 const SAMPLE_BATCH_LIST = [
   '185.220.101.1',
@@ -192,6 +193,7 @@ export function BatchLookupPanel({
   const [sortBy, setSortBy] = useState<BatchSort>('input');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [expandedTarget, setExpandedTarget] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -243,7 +245,8 @@ export function BatchLookupPanel({
       // Non-JSON proxy response or network fallback runs directly in browser
     }
 
-    return lookupIpIntelligenceBatchClient(chunk, 4);
+    const { lookupIpIntelligenceBatchClient } = await import('../services/clientIpIntelligence');
+    return lookupIpIntelligenceBatchClient(chunk, 6);
   };
 
   const handleAnalyzeBatch = async () => {
@@ -751,7 +754,7 @@ export function BatchLookupPanel({
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <div
-                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80 overflow-x-auto max-w-full"
+                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#060608] border border-slate-200 dark:border-zinc-800/80 overflow-x-auto no-scrollbar max-w-full"
                 role="tablist"
                 aria-label="Filter batch lookup results"
               >
@@ -903,92 +906,160 @@ export function BatchLookupPanel({
                         const r = item.report;
                         const vis = getVerdictVisual(r.verdict.level);
                         const VerdictIcon = vis.Icon;
+                        const isExpanded = expandedTarget === item.input;
+                        const listedZones = r.threatReports.dnsbl.checks
+                          .filter((c) => c.status === 'listed')
+                          .map((c) => c.provider);
 
                         return (
-                          <tr
-                            key={item.input}
-                            className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/70 transition-colors"
-                          >
-                            <td className="py-2.5 pl-4 pr-3 whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => onInspectReport(r)}
-                                className="font-mono font-semibold text-sky-700 dark:text-sky-400 hover:underline text-left cursor-pointer"
-                              >
-                                {r.ip}
-                              </button>
-                              {r.resolvedFromHostname && (
-                                <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 truncate max-w-[180px]">
-                                  {r.resolvedFromHostname}
-                                </div>
-                              )}
-                            </td>
-
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span className={`inline-flex items-center gap-1.5 font-semibold ${vis.textClass}`}>
-                                <VerdictIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                <span>{r.verdict.label}</span>
-                              </span>
-                            </td>
-
-                            <td
-                              className={`py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap ${getRiskTextClass(
-                                r.reputation.riskScore
-                              )}`}
+                          <Fragment key={item.input}>
+                            <tr
+                              className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/70 transition-colors"
                             >
-                              {r.reputation.riskScore !== null
-                                ? `${r.reputation.riskScore}/100`
-                                : '—'}
-                            </td>
+                              <td className="py-2.5 pl-4 pr-3 whitespace-nowrap">
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedTarget((prev) =>
+                                        prev === item.input ? null : item.input
+                                      )
+                                    }
+                                    aria-expanded={isExpanded}
+                                    aria-label={isExpanded ? `Collapse ${r.ip} summary` : `Expand ${r.ip} summary`}
+                                    className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                                    ) : (
+                                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={() => onInspectReport(r)}
+                                      className="font-mono font-semibold text-sky-700 dark:text-sky-400 hover:underline text-left cursor-pointer"
+                                    >
+                                      {r.ip}
+                                    </button>
+                                    {r.resolvedFromHostname && (
+                                      <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 truncate max-w-[180px]">
+                                        {r.resolvedFromHostname}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
 
-                            <td className="py-2.5 px-3 min-w-[200px] max-w-[280px]">
-                              <div className="font-medium text-slate-800 dark:text-zinc-200 truncate">
-                                {getPrivacySummary(r)}
-                              </div>
-                              <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
-                                {[r.network.asn, r.network.org ?? r.network.isp]
-                                  .filter(Boolean)
-                                  .join(' · ') || 'No ASN metadata'}
-                              </div>
-                            </td>
-
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5 text-slate-700 dark:text-zinc-300">
-                                {r.geolocation.countryCode && (
-                                  <CountryFlag
-                                    countryCode={r.geolocation.countryCode}
-                                    countryName={r.geolocation.country}
-                                    className="w-3.5 h-[10px]"
-                                  />
-                                )}
-                                <span className="truncate max-w-[160px]">
-                                  {[r.geolocation.city, r.geolocation.countryCode]
-                                    .filter(Boolean)
-                                    .join(', ') ||
-                                    (r.isPrivateOrReserved ? 'Local Range' : '—')}
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span className={`inline-flex items-center gap-1.5 font-semibold ${vis.textClass}`}>
+                                  <VerdictIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                  <span>{r.verdict.label}</span>
                                 </span>
-                              </div>
-                            </td>
+                              </td>
 
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-zinc-300">
-                              <span>{r.openPorts.length}p</span>
-                              <span className="text-slate-400 dark:text-zinc-600 mx-1">·</span>
-                              <span>{r.vulnerabilities.length}c</span>
-                              <span className="text-slate-400 dark:text-zinc-600 mx-1">·</span>
-                              <span>{r.threatReports.otx.pulseCount}o</span>
-                            </td>
-
-                            <td className="py-2.5 pl-3 pr-4 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => onInspectReport(r)}
-                                className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
+                              <td
+                                className={`py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap ${getRiskTextClass(
+                                  r.reputation.riskScore
+                                )}`}
                               >
-                                <span>Inspect</span>
-                                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
-                            </td>
-                          </tr>
+                                {r.reputation.riskScore !== null
+                                  ? `${r.reputation.riskScore}/100`
+                                  : '—'}
+                              </td>
+
+                              <td className="py-2.5 px-3 min-w-[200px] max-w-[280px]">
+                                <div className="font-medium text-slate-800 dark:text-zinc-200 truncate">
+                                  {getPrivacySummary(r)}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                                  {[r.network.asn, r.network.org ?? r.network.isp]
+                                    .filter(Boolean)
+                                    .join(' · ') || 'No ASN metadata'}
+                                </div>
+                              </td>
+
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5 text-slate-700 dark:text-zinc-300">
+                                  {r.geolocation.countryCode && (
+                                    <CountryFlag
+                                      countryCode={r.geolocation.countryCode}
+                                      countryName={r.geolocation.country}
+                                      className="w-3.5 h-[10px]"
+                                    />
+                                  )}
+                                  <span className="truncate max-w-[160px]">
+                                    {[r.geolocation.city, r.geolocation.countryCode]
+                                      .filter(Boolean)
+                                      .join(', ') ||
+                                      (r.isPrivateOrReserved ? 'Local Range' : '—')}
+                                  </span>
+                                </div>
+                              </td>
+
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-zinc-300">
+                                <span>{r.openPorts.length}p</span>
+                                <span className="text-slate-400 dark:text-zinc-600 mx-1">·</span>
+                                <span>{r.vulnerabilities.length}c</span>
+                                <span className="text-slate-400 dark:text-zinc-600 mx-1">·</span>
+                                <span>{r.threatReports.otx.pulseCount}o</span>
+                              </td>
+
+                              <td className="py-2.5 pl-3 pr-4 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => onInspectReport(r)}
+                                  className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
+                                >
+                                  <span>Inspect</span>
+                                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </td>
+                            </tr>
+                            {isExpanded && (
+                              <tr className="bg-slate-50/70 dark:bg-[#060608]">
+                                <td colSpan={7} className="px-4 py-3">
+                                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-[11px]">
+                                    <div className="lg:col-span-2 space-y-1">
+                                      <p className="font-semibold text-slate-800 dark:text-zinc-200">
+                                        {r.verdict.summary}
+                                      </p>
+                                      {r.verdict.reasons.length > 0 && (
+                                        <ul className="space-y-0.5 text-slate-600 dark:text-zinc-400">
+                                          {r.verdict.reasons.slice(0, 4).map((reason) => (
+                                            <li key={reason}>· {reason}</li>
+                                          ))}
+                                        </ul>
+                                      )}
+                                    </div>
+                                    <div className="space-y-1 font-mono text-slate-600 dark:text-zinc-400">
+                                      <div>
+                                        <span className="font-sans font-medium text-slate-700 dark:text-zinc-300">
+                                          Ports:{' '}
+                                        </span>
+                                        {r.openPorts.length > 0
+                                          ? r.openPorts.slice(0, 8).map((p) => `${p.port}/${p.service}`).join(', ')
+                                          : 'None indexed'}
+                                      </div>
+                                      <div>
+                                        <span className="font-sans font-medium text-slate-700 dark:text-zinc-300">
+                                          DNSBL:{' '}
+                                        </span>
+                                        {listedZones.length > 0 ? listedZones.join(', ') : 'Clean'}
+                                      </div>
+                                      <div>
+                                        <span className="font-sans font-medium text-slate-700 dark:text-zinc-300">
+                                          PTR:{' '}
+                                        </span>
+                                        {r.network.ptrRecords[0] ?? 'None'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </tbody>
@@ -1023,6 +1094,7 @@ export function BatchLookupPanel({
                     const r = item.report;
                     const vis = getVerdictVisual(r.verdict.level);
                     const VerdictIcon = vis.Icon;
+                    const isExpanded = expandedTarget === item.input;
 
                     return (
                       <div key={item.input} className="p-3.5 space-y-2.5">
@@ -1042,14 +1114,33 @@ export function BatchLookupPanel({
                             )}
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => onInspectReport(r)}
-                            className="inline-flex items-center gap-1 h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#050506] text-sky-700 dark:text-sky-400 shrink-0 cursor-pointer"
-                          >
-                            <span>Inspect</span>
-                            <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedTarget((prev) =>
+                                  prev === item.input ? null : item.input
+                                )
+                              }
+                              aria-expanded={isExpanded}
+                              className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050506] text-slate-500 dark:text-zinc-400 cursor-pointer"
+                              title={isExpanded ? 'Hide triage details' : 'Show triage details'}
+                            >
+                              {isExpanded ? (
+                                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onInspectReport(r)}
+                              className="inline-flex items-center gap-1 h-9 px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#050506] text-sky-700 dark:text-sky-400 shrink-0 cursor-pointer"
+                            >
+                              <span>Inspect</span>
+                              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1100,6 +1191,22 @@ export function BatchLookupPanel({
                             {r.threatReports.otx.pulseCount} OTX
                           </div>
                         </div>
+
+                        {isExpanded && (
+                          <div className="pt-2 border-t border-slate-200/80 dark:border-zinc-800/80 space-y-1 text-[11px] text-slate-600 dark:text-zinc-400">
+                            <p className="font-medium text-slate-800 dark:text-zinc-200">
+                              {r.verdict.summary}
+                            </p>
+                            {r.verdict.reasons.slice(0, 3).map((reason) => (
+                              <p key={reason}>· {reason}</p>
+                            ))}
+                            {r.openPorts.length > 0 && (
+                              <p className="font-mono text-slate-700 dark:text-zinc-300">
+                                Ports: {r.openPorts.slice(0, 6).map((p) => `${p.port}/${p.service}`).join(', ')}
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
