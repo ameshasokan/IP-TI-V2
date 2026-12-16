@@ -356,3 +356,73 @@ export function buildBatchMarkdown(items: BatchLookupItemResult[]): string {
 
   return lines.join('\n');
 }
+
+export const FIREBASE_RULES_CONSOLE_URL = 'https://console.firebase.google.com';
+
+export interface FormattedWorkspaceError {
+  message: string;
+  isFirestorePermissionError: boolean;
+}
+
+export function isFirestorePermissionError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const lower = raw.toLowerCase();
+  return (
+    lower.includes('missing or insufficient permissions') ||
+    lower.includes('permission-denied') ||
+    lower.includes('permission_denied')
+  );
+}
+
+export function formatWorkspaceError(
+  err: unknown,
+  fallback = 'Operation failed.'
+): FormattedWorkspaceError {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : fallback;
+  const trimmed = raw.trim();
+
+  let parsedError: string | null = null;
+  let operationType: string | null = null;
+  let path: string | null = null;
+
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        error?: unknown;
+        operationType?: unknown;
+        path?: unknown;
+      };
+      if (typeof parsed.error === 'string') parsedError = parsed.error;
+      if (typeof parsed.operationType === 'string') operationType = parsed.operationType;
+      if (typeof parsed.path === 'string') path = parsed.path;
+    } catch {
+      // Not valid JSON
+    }
+  }
+
+  const effectiveMessage = parsedError || trimmed || fallback;
+  const lower = effectiveMessage.toLowerCase();
+  const isPermission =
+    lower.includes('missing or insufficient permissions') ||
+    lower.includes('permission-denied') ||
+    lower.includes('permission_denied');
+
+  if (isPermission) {
+    const scope =
+      operationType && path
+        ? ` (blocked on ${operationType} ${path})`
+        : path
+        ? ` (blocked on ${path})`
+        : '';
+    return {
+      isFirestorePermissionError: true,
+      message: `Cloud Firestore rules module is unavailable on this Starter Tier project${scope}. Using verified backend runtime instead.`,
+    };
+  }
+
+  return {
+    isFirestorePermissionError: false,
+    message: effectiveMessage,
+  };
+}
+

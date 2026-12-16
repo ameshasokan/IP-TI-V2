@@ -69,10 +69,12 @@ import {
   checkCurrentUserAdminAccess,
   DEFAULT_SITE_DESIGN,
   DEFAULT_TEAM_POLICY,
-  loadPublicSiteDesignConfig,
-  loadTeamPolicy,
 } from './services/adminFirestore';
-import { getAuthBearerHeaders } from './services/adminApi';
+import {
+  fetchAdminWorkspace,
+  fetchPublicSiteDesign,
+  getAuthBearerHeaders,
+} from './services/adminApi';
 
 const GeolocationPanel = lazy(() =>
   import('./components/GeolocationPanel').then((m) => ({ default: m.GeolocationPanel }))
@@ -349,9 +351,13 @@ export default function App() {
   // Load public site design configuration & subscribe to Firebase Auth state
   useEffect(() => {
     let active = true;
-    void loadPublicSiteDesignConfig().then((cfg) => {
-      if (active) setSiteDesign(cfg);
-    });
+    void fetchPublicSiteDesign()
+      .then((cfg) => {
+        if (active) setSiteDesign(cfg);
+      })
+      .catch(() => {
+        // Keep default site design cleanly if backend is still starting
+      });
 
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
@@ -368,10 +374,13 @@ export default function App() {
       setAdminRole(access.role);
       if (access.isAdmin) {
         try {
-          const pol = await loadTeamPolicy();
-          if (active) setTeamPolicy(pol);
+          const workspace = await fetchAdminWorkspace();
+          if (active) {
+            setTeamPolicy(workspace.policy);
+            setSiteDesign(workspace.design);
+          }
         } catch {
-          // Keep default policy on transient read issue
+          // Keep active design/policy on transient issue
         }
       } else {
         setTeamPolicy(DEFAULT_TEAM_POLICY);

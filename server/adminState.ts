@@ -1,14 +1,25 @@
+import crypto from 'node:crypto';
 import type {
+  AccentPreset,
   AdminStatusResponse,
   AdminUserRecord,
+  AdminWorkspaceSnapshot,
   AppliedCustomField,
+  AuditLogRecord,
   BuiltInKeyStatus,
   CustomConfigFieldRecord,
   CustomProviderExecutionResult,
   CustomProviderRecord,
   IocMatchHit,
   IocRuleRecord,
+  NavTabConfig,
+  NavTabId,
+  PapLevel,
+  SiteDesignConfig,
+  SocCaseRecord,
+  SocCaseStatus,
   TeamPolicyRecord,
+  TlpLevel,
 } from '../src/types/admin.ts';
 import { getSyncedAdminsCount, updateSyncedActiveAdmins } from './firebaseAuth.ts';
 import {
@@ -47,10 +58,54 @@ const DEFAULT_TEAM_POLICY: TeamPolicyRecord = {
   autoFlagWatchlistMatches: true,
 };
 
+const DEFAULT_NAV_TABS: NavTabConfig[] = [
+  { id: 'overview', label: 'Overview', visible: true, order: 0 },
+  { id: 'threat_reports', label: 'Threat Intel', visible: true, order: 1 },
+  { id: 'provider_matrix', label: 'Provider Matrix', visible: true, order: 2 },
+  { id: 'network_whois', label: 'Network & WHOIS', visible: true, order: 3 },
+  { id: 'correlated', label: 'Correlated', visible: true, order: 4 },
+  { id: 'privacy', label: 'Privacy & Risk', visible: true, order: 5 },
+  { id: 'vuln_intel', label: 'Nmap, Nessus & VT', visible: true, order: 6 },
+  { id: 'forensics', label: 'Forensics & SIEM', visible: true, order: 7 },
+  { id: 'incident_osint', label: 'TheHive & Maltego', visible: true, order: 8 },
+  { id: 'api_usage', label: 'API Usage', visible: true, order: 9 },
+  { id: 'admin', label: 'Admin Console', visible: true, order: 10 },
+];
+
+const DEFAULT_SITE_DESIGN: SiteDesignConfig = {
+  brandName: 'MY - TI',
+  brandSubtitle: 'Cyber Threat Intelligence, Forensics & Incident Workbench',
+  accentPreset: 'obsidian',
+  tlpLevel: 'TLP:GREEN',
+  announcementText: '',
+  showAnnouncementBanner: false,
+  showTelemetryRibbon: true,
+  navTabs: DEFAULT_NAV_TABS,
+  sampleTargets: [
+    { ip: '1.1.1.1', label: '1.1.1.1', tag: 'Cloudflare' },
+    { ip: '8.8.8.8', label: '8.8.8.8', tag: 'Google DNS' },
+    { ip: '185.220.101.1', label: '185.220.101.1', tag: 'Tor Exit' },
+    { ip: '193.32.126.66', label: '193.32.126.66', tag: 'Sample Host' },
+  ],
+};
+
+const VALID_ACCENT_PRESETS: AccentPreset[] = ['obsidian', 'cobalt', 'emerald', 'amber', 'crimson'];
+const VALID_TLP_LEVELS: TlpLevel[] = ['TLP:CLEAR', 'TLP:GREEN', 'TLP:AMBER', 'TLP:AMBER+STRICT', 'TLP:RED'];
+const VALID_PAP_LEVELS: PapLevel[] = ['PAP:WHITE', 'PAP:GREEN', 'PAP:AMBER', 'PAP:RED'];
+const VALID_NAV_IDS: NavTabId[] = DEFAULT_NAV_TABS.map((t) => t.id);
+
+let activeSiteDesign: SiteDesignConfig = {
+  ...DEFAULT_SITE_DESIGN,
+  navTabs: DEFAULT_NAV_TABS.map((t) => ({ ...t })),
+  sampleTargets: DEFAULT_SITE_DESIGN.sampleTargets.map((s) => ({ ...s })),
+};
 let activePolicy: TeamPolicyRecord = { ...DEFAULT_TEAM_POLICY };
 let syncedIocRules: IocRuleRecord[] = [];
 let syncedCustomProviders: CustomProviderRecord[] = [];
 let syncedCustomFields: CustomConfigFieldRecord[] = [];
+let syncedAdminUsers: AdminUserRecord[] = [];
+let serverAuditLogs: AuditLogRecord[] = [];
+let serverSocCases: SocCaseRecord[] = [];
 
 // Write-only server runtime secrets (never serialized out in plaintext)
 const customProviderSecrets = new Map<string, string>();
@@ -621,6 +676,576 @@ export function getCustomProvidersForUsageSnapshot(): Array<{
     });
 }
 
+export function recordServerAuditLog(entry: {
+  actorUid: string;
+  actorEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  summary: string;
+}): AuditLogRecord {
+  const item: AuditLogRecord = {
+    id: `log-${crypto.randomUUID().slice(0, 12)}`,
+    actorUid: entry.actorUid.slice(0, 128),
+    actorEmail: entry.actorEmail.toLowerCase().slice(0, 160),
+    action: entry.action.slice(0, 64),
+    targetType: entry.targetType.slice(0, 48),
+    targetId: entry.targetId.slice(0, 128),
+    summary: entry.summary.slice(0, 240),
+    createdAt: new Date().toISOString(),
+  };
+  serverAuditLogs = [item, ...serverAuditLogs].slice(0, 200);
+  return item;
+}
+
+export function getPublicSiteDesign(): SiteDesignConfig {
+  return {
+    ...activeSiteDesign,
+    navTabs: activeSiteDesign.navTabs.map((t) => ({ ...t })),
+    sampleTargets: activeSiteDesign.sampleTargets.map((s) => ({ ...s })),
+  };
+}
+
+export function updatePublicSiteDesign(
+  raw: Partial<SiteDesignConfig>,
+  actor: { uid: string; email: string }
+): SiteDesignConfig {
+  const brandName =
+    typeof raw.brandName === 'string' && raw.brandName.trim()
+      ? raw.brandName.trim().slice(0, 64)
+      : activeSiteDesign.brandName;
+  const brandSubtitle =
+    typeof raw.brandSubtitle === 'string'
+      ? raw.brandSubtitle.trim().slice(0, 140)
+      : activeSiteDesign.brandSubtitle;
+  const accentPreset: AccentPreset = VALID_ACCENT_PRESETS.includes(raw.accentPreset as AccentPreset)
+    ? (raw.accentPreset as AccentPreset)
+    : activeSiteDesign.accentPreset;
+  const tlpLevel: TlpLevel = VALID_TLP_LEVELS.includes(raw.tlpLevel as TlpLevel)
+    ? (raw.tlpLevel as TlpLevel)
+    : activeSiteDesign.tlpLevel;
+  const announcementText =
+    typeof raw.announcementText === 'string'
+      ? raw.announcementText.trim().slice(0, 240)
+      : activeSiteDesign.announcementText;
+
+  let navTabs = activeSiteDesign.navTabs;
+  if (Array.isArray(raw.navTabs) && raw.navTabs.length > 0) {
+    const incomingMap = new Map<string, Partial<NavTabConfig>>();
+    for (const t of raw.navTabs.slice(0, 12)) {
+      if (t && typeof t.id === 'string' && VALID_NAV_IDS.includes(t.id)) {
+        incomingMap.set(t.id, t);
+      }
+    }
+    navTabs = DEFAULT_NAV_TABS.map((defTab) => {
+      const ov = incomingMap.get(defTab.id);
+      if (!ov) return { ...defTab };
+      return {
+        id: defTab.id,
+        label:
+          typeof ov.label === 'string' && ov.label.trim()
+            ? ov.label.trim().slice(0, 32)
+            : defTab.label,
+        visible: defTab.id === 'admin' ? true : typeof ov.visible === 'boolean' ? ov.visible : defTab.visible,
+        order: typeof ov.order === 'number' && Number.isFinite(ov.order) ? ov.order : defTab.order,
+      };
+    }).sort((a, b) => a.order - b.order);
+  }
+
+  let sampleTargets = activeSiteDesign.sampleTargets;
+  if (Array.isArray(raw.sampleTargets)) {
+    sampleTargets = raw.sampleTargets
+      .filter((s) => s && typeof s.ip === 'string' && s.ip.trim())
+      .slice(0, 8)
+      .map((s) => ({
+        ip: s.ip.trim().slice(0, 64),
+        label: (s.label || s.ip).trim().slice(0, 32),
+        tag: (s.tag || 'Target').trim().slice(0, 24),
+      }));
+  }
+
+  activeSiteDesign = {
+    brandName,
+    brandSubtitle,
+    accentPreset,
+    tlpLevel,
+    announcementText,
+    showAnnouncementBanner:
+      typeof raw.showAnnouncementBanner === 'boolean'
+        ? raw.showAnnouncementBanner
+        : activeSiteDesign.showAnnouncementBanner,
+    showTelemetryRibbon:
+      typeof raw.showTelemetryRibbon === 'boolean'
+        ? raw.showTelemetryRibbon
+        : activeSiteDesign.showTelemetryRibbon,
+    navTabs,
+    sampleTargets,
+    updatedByUid: actor.uid,
+    updatedAt: new Date().toISOString(),
+  };
+
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: 'UPDATE_SITE_DESIGN',
+    targetType: 'site_settings',
+    targetId: 'design',
+    summary: `Updated site branding (${activeSiteDesign.brandName}), accent (${activeSiteDesign.accentPreset}), TLP (${activeSiteDesign.tlpLevel}) & nav order`,
+  });
+
+  return getPublicSiteDesign();
+}
+
+export function updateServerTeamPolicy(
+  raw: Partial<TeamPolicyRecord>,
+  actor: { uid: string; email: string }
+): TeamPolicyRecord {
+  const ttl =
+    typeof raw.cacheTtlMinutes === 'number' && Number.isFinite(raw.cacheTtlMinutes)
+      ? Math.max(1, Math.min(1440, Math.round(raw.cacheTtlMinutes)))
+      : activePolicy.cacheTtlMinutes;
+  activePolicy = {
+    cacheTtlMinutes: ttl,
+    redactExportsByDefault:
+      typeof raw.redactExportsByDefault === 'boolean'
+        ? raw.redactExportsByDefault
+        : activePolicy.redactExportsByDefault,
+    enableCustomProviders:
+      typeof raw.enableCustomProviders === 'boolean'
+        ? raw.enableCustomProviders
+        : activePolicy.enableCustomProviders,
+    requireTlpBanner:
+      typeof raw.requireTlpBanner === 'boolean'
+        ? raw.requireTlpBanner
+        : activePolicy.requireTlpBanner,
+    autoFlagWatchlistMatches:
+      typeof raw.autoFlagWatchlistMatches === 'boolean'
+        ? raw.autoFlagWatchlistMatches
+        : activePolicy.autoFlagWatchlistMatches,
+    updatedByUid: actor.uid,
+    updatedAt: new Date().toISOString(),
+  };
+
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: 'UPDATE_TEAM_POLICY',
+    targetType: 'team_policy',
+    targetId: 'default',
+    summary: `Updated SOC policy (cacheTtl=${activePolicy.cacheTtlMinutes}m, redact=${activePolicy.redactExportsByDefault})`,
+  });
+
+  return getTeamPolicy();
+}
+
+export function upsertServerIocRule(
+  raw: Partial<IocRuleRecord>,
+  actor: { uid: string; email: string },
+  existingId?: string
+): IocRuleRecord {
+  const targetId = existingId && /^[a-zA-Z0-9_\-]{1,128}$/.test(existingId) ? existingId : null;
+  const existing = targetId ? syncedIocRules.find((r) => r.id === targetId) : undefined;
+
+  const indicator =
+    typeof raw.indicator === 'string' && raw.indicator.trim()
+      ? raw.indicator.trim().slice(0, 160)
+      : existing?.indicator ?? '';
+  if (!indicator) {
+    throw new Error('IOC indicator is required.');
+  }
+
+  const indicatorType = ['ip', 'cidr', 'asn', 'domain', 'hash'].includes(String(raw.indicatorType))
+    ? (raw.indicatorType as IocRuleRecord['indicatorType'])
+    : existing?.indicatorType ?? 'ip';
+  const action = ['block', 'flag', 'allow', 'monitor'].includes(String(raw.action))
+    ? (raw.action as IocActionType)
+    : existing?.action ?? 'flag';
+  const severity = ['critical', 'high', 'medium', 'low', 'info'].includes(String(raw.severity))
+    ? (raw.severity as IocRuleRecord['severity'])
+    : existing?.severity ?? 'medium';
+  const tlp = VALID_TLP_LEVELS.includes(raw.tlp as TlpLevel)
+    ? (raw.tlp as TlpLevel)
+    : existing?.tlp ?? 'TLP:AMBER';
+
+  const now = new Date().toISOString();
+  const next: IocRuleRecord = {
+    id: existing?.id ?? targetId ?? `ioc-${crypto.randomUUID().slice(0, 12)}`,
+    indicator,
+    indicatorType,
+    action,
+    severity,
+    tlp,
+    reason: typeof raw.reason === 'string' ? raw.reason.trim().slice(0, 300) : existing?.reason ?? '',
+    ticketRef:
+      typeof raw.ticketRef === 'string' ? raw.ticketRef.trim().slice(0, 64) : existing?.ticketRef ?? '',
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : existing?.enabled ?? true,
+    createdByUid: existing?.createdByUid ?? actor.uid,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  syncedIocRules = [next, ...syncedIocRules.filter((r) => r.id !== next.id)].slice(0, 500);
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: existing ? 'UPDATE_IOC_RULE' : 'CREATE_IOC_RULE',
+    targetType: 'ioc_rule',
+    targetId: next.id,
+    summary: `${existing ? 'Updated' : 'Added'} IOC rule ${next.indicatorType}:${next.indicator} (${next.action}/${next.severity})`,
+  });
+  return next;
+}
+
+export function deleteServerIocRule(id: string, actor: { uid: string; email: string }): boolean {
+  const target = syncedIocRules.find((r) => r.id === id);
+  if (!target) return false;
+  syncedIocRules = syncedIocRules.filter((r) => r.id !== id);
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: 'DELETE_IOC_RULE',
+    targetType: 'ioc_rule',
+    targetId: id,
+    summary: `Removed IOC rule ${target.indicatorType}:${target.indicator}`,
+  });
+  return true;
+}
+
+export async function upsertServerCustomProvider(
+  raw: Partial<CustomProviderRecord>,
+  actor: { uid: string; email: string },
+  existingId?: string,
+  secret?: string
+): Promise<CustomProviderRecord> {
+  const targetId = existingId && /^[a-zA-Z0-9_\-]{1,128}$/.test(existingId) ? existingId : null;
+  const existing = targetId ? syncedCustomProviders.find((p) => p.id === targetId) : undefined;
+
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 64) : existing?.name ?? '';
+  const urlTemplate =
+    typeof raw.urlTemplate === 'string' ? raw.urlTemplate.trim().slice(0, 400) : existing?.urlTemplate ?? '';
+  if (!name || !urlTemplate) {
+    throw new Error('Provider name and HTTPS URL template are required.');
+  }
+
+  const testRendered = urlTemplate.replace(/\{ip\}/gi, '1.1.1.1');
+  await validateOutboundHttpsUrl(testRendered);
+
+  const id = existing?.id ?? targetId ?? `cp-${crypto.randomUUID().slice(0, 12)}`;
+  if (typeof secret === 'string' && secret.trim()) {
+    const cleaned = secret.trim();
+    if (cleaned.length > 512) {
+      throw new Error('Custom provider secret exceeds maximum allowed length.');
+    }
+    customProviderSecrets.set(id, cleaned);
+  }
+
+  const now = new Date().toISOString();
+  const next: CustomProviderRecord = {
+    id,
+    name,
+    category: ['Threat Intel', 'Geo & Privacy', 'Network & WHOIS', 'Internal Feed'].includes(
+      String(raw.category)
+    )
+      ? (raw.category as CustomProviderRecord['category'])
+      : existing?.category ?? 'Threat Intel',
+    urlTemplate,
+    method: raw.method === 'POST' ? 'POST' : existing?.method ?? 'GET',
+    authHeaderName:
+      typeof raw.authHeaderName === 'string'
+        ? raw.authHeaderName.trim().slice(0, 64)
+        : existing?.authHeaderName ?? '',
+    authScheme: ['none', 'bearer', 'header', 'query'].includes(String(raw.authScheme))
+      ? (raw.authScheme as CustomProviderRecord['authScheme'])
+      : existing?.authScheme ?? 'none',
+    verdictPath:
+      typeof raw.verdictPath === 'string'
+        ? raw.verdictPath.trim().slice(0, 120)
+        : existing?.verdictPath ?? '',
+    scorePath:
+      typeof raw.scorePath === 'string'
+        ? raw.scorePath.trim().slice(0, 120)
+        : existing?.scorePath ?? '',
+    summaryPath:
+      typeof raw.summaryPath === 'string'
+        ? raw.summaryPath.trim().slice(0, 120)
+        : existing?.summaryPath ?? '',
+    timeoutMs:
+      typeof raw.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs)
+        ? Math.max(500, Math.min(15000, Math.round(raw.timeoutMs)))
+        : existing?.timeoutMs ?? 5000,
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : existing?.enabled ?? true,
+    createdByUid: existing?.createdByUid ?? actor.uid,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  syncedCustomProviders = [next, ...syncedCustomProviders.filter((p) => p.id !== id)].slice(0, 40);
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: existing ? 'UPDATE_CUSTOM_PROVIDER' : 'CREATE_CUSTOM_PROVIDER',
+    targetType: 'custom_provider',
+    targetId: id,
+    summary: `${existing ? 'Updated' : 'Created'} custom API provider "${next.name}"`,
+  });
+  return next;
+}
+
+export function deleteServerCustomProvider(
+  id: string,
+  actor: { uid: string; email: string }
+): boolean {
+  const existing = syncedCustomProviders.find((p) => p.id === id);
+  if (!existing) return false;
+  syncedCustomProviders = syncedCustomProviders.filter((p) => p.id !== id);
+  customProviderSecrets.delete(id);
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: 'DELETE_CUSTOM_PROVIDER',
+    targetType: 'custom_provider',
+    targetId: id,
+    summary: `Deleted custom API provider "${existing.name}"`,
+  });
+  return true;
+}
+
+export function upsertServerCustomField(
+  raw: Partial<CustomConfigFieldRecord>,
+  actor: { uid: string; email: string },
+  existingId?: string,
+  secretValue?: string
+): CustomConfigFieldRecord {
+  const targetId = existingId && /^[a-zA-Z0-9_\-]{1,128}$/.test(existingId) ? existingId : null;
+  const existing = targetId ? syncedCustomFields.find((f) => f.id === targetId) : undefined;
+
+  const key = typeof raw.key === 'string' ? raw.key.trim().slice(0, 64) : existing?.key ?? '';
+  const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 80) : existing?.label ?? '';
+  if (!key || !/^[a-zA-Z0-9_.\-]+$/.test(key) || !label) {
+    throw new Error('Field key (alphanumeric/._-) and display label are required.');
+  }
+
+  const fieldType = ['string', 'number', 'boolean', 'url', 'secret'].includes(String(raw.fieldType))
+    ? (raw.fieldType as CustomConfigFieldRecord['fieldType'])
+    : existing?.fieldType ?? 'string';
+
+  if (fieldType === 'secret' && typeof secretValue === 'string' && secretValue.trim()) {
+    const cleaned = secretValue.trim();
+    if (cleaned.length > 512) {
+      throw new Error(`Custom secret field ${key} exceeds maximum allowed length.`);
+    }
+    customFieldSecrets.set(key, cleaned);
+  }
+
+  const now = new Date().toISOString();
+  const next: CustomConfigFieldRecord = {
+    id: existing?.id ?? targetId ?? `cf-${crypto.randomUUID().slice(0, 12)}`,
+    key,
+    label,
+    section: ['api', 'security', 'design', 'workflow', 'metadata'].includes(String(raw.section))
+      ? (raw.section as CustomConfigFieldRecord['section'])
+      : existing?.section ?? 'metadata',
+    fieldType,
+    value:
+      fieldType === 'secret'
+        ? ''
+        : typeof raw.value === 'string'
+        ? raw.value.trim().slice(0, 500)
+        : existing?.value ?? '',
+    description:
+      typeof raw.description === 'string'
+        ? raw.description.trim().slice(0, 200)
+        : existing?.description ?? '',
+    includeInReports:
+      fieldType === 'secret'
+        ? false
+        : typeof raw.includeInReports === 'boolean'
+        ? raw.includeInReports
+        : existing?.includeInReports ?? false,
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : existing?.enabled ?? true,
+    createdByUid: existing?.createdByUid ?? actor.uid,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  syncedCustomFields = [next, ...syncedCustomFields.filter((f) => f.id !== next.id)].slice(0, 100);
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: existing ? 'UPDATE_CUSTOM_FIELD' : 'CREATE_CUSTOM_FIELD',
+    targetType: 'custom_field',
+    targetId: next.id,
+    summary: `${existing ? 'Updated' : 'Created'} custom field "${next.key}" (${next.section}/${next.fieldType})`,
+  });
+  return next;
+}
+
+export function deleteServerCustomField(
+  id: string,
+  actor: { uid: string; email: string }
+): boolean {
+  const existing = syncedCustomFields.find((f) => f.id === id);
+  if (!existing) return false;
+  syncedCustomFields = syncedCustomFields.filter((f) => f.id !== id);
+  if (existing.fieldType === 'secret') {
+    customFieldSecrets.delete(existing.key);
+  }
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: 'DELETE_CUSTOM_FIELD',
+    targetType: 'custom_field',
+    targetId: id,
+    summary: `Deleted custom field "${existing.key}"`,
+  });
+  return true;
+}
+
+export function upsertServerAdminUser(
+  raw: Partial<AdminUserRecord>,
+  actor: { uid: string; email: string }
+): AdminUserRecord {
+  const uid = typeof raw.uid === 'string' ? raw.uid.trim() : '';
+  const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase().slice(0, 160) : '';
+  if (!uid || !/^[a-zA-Z0-9_\-]{1,128}$/.test(uid) || !email) {
+    throw new Error('Valid Firebase UID and Google email are required.');
+  }
+
+  const existing = syncedAdminUsers.find((a) => a.uid === uid);
+  const now = new Date().toISOString();
+  const next: AdminUserRecord = {
+    uid,
+    email,
+    displayName:
+      typeof raw.displayName === 'string' && raw.displayName.trim()
+        ? raw.displayName.trim().slice(0, 80)
+        : email,
+    role: raw.role === 'owner' ? 'owner' : 'analyst',
+    active: raw.active !== false,
+    addedByUid: existing?.addedByUid ?? actor.uid,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  syncedAdminUsers = [next, ...syncedAdminUsers.filter((a) => a.uid !== uid)].slice(0, 100);
+  updateSyncedActiveAdmins(syncedAdminUsers);
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: 'ADD_ADMIN_USER',
+    targetType: 'admin',
+    targetId: uid,
+    summary: `Authorized ${next.email} as ${next.role}`,
+  });
+  return next;
+}
+
+export function deleteServerAdminUser(
+  uid: string,
+  actor: { uid: string; email: string }
+): boolean {
+  if (uid === actor.uid) {
+    throw new Error('You cannot revoke your own active session.');
+  }
+  const existing = syncedAdminUsers.find((a) => a.uid === uid);
+  if (!existing) return false;
+  syncedAdminUsers = syncedAdminUsers.filter((a) => a.uid !== uid);
+  updateSyncedActiveAdmins(syncedAdminUsers);
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: 'REMOVE_ADMIN_USER',
+    targetType: 'admin',
+    targetId: uid,
+    summary: `Revoked admin access for ${existing.email}`,
+  });
+  return true;
+}
+
+export function getServerSocCases(): SocCaseRecord[] {
+  return [...serverSocCases];
+}
+
+export function upsertServerSocCase(
+  raw: Partial<SocCaseRecord>,
+  actor: { uid: string; email: string },
+  existingId?: string
+): SocCaseRecord {
+  const targetId = existingId && /^[a-zA-Z0-9_\-]{1,128}$/.test(existingId) ? existingId : null;
+  const existing = targetId ? serverSocCases.find((c) => c.id === targetId) : undefined;
+
+  const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 120) : existing?.title ?? '';
+  if (!title) {
+    throw new Error('Case title is required.');
+  }
+
+  const now = new Date().toISOString();
+  const next: SocCaseRecord = {
+    id: existing?.id ?? targetId ?? `case-${crypto.randomUUID().slice(0, 12)}`,
+    title,
+    severity: ['critical', 'high', 'medium', 'low'].includes(String(raw.severity))
+      ? (raw.severity as SocCaseRecord['severity'])
+      : existing?.severity ?? 'high',
+    tlp: VALID_TLP_LEVELS.includes(raw.tlp as TlpLevel) ? (raw.tlp as TlpLevel) : existing?.tlp ?? 'TLP:AMBER',
+    pap: VALID_PAP_LEVELS.includes(raw.pap as PapLevel) ? (raw.pap as PapLevel) : existing?.pap ?? 'PAP:AMBER',
+    status: ['open', 'in_progress', 'contained', 'closed'].includes(String(raw.status))
+      ? (raw.status as SocCaseStatus)
+      : existing?.status ?? 'open',
+    assigneeEmail:
+      typeof raw.assigneeEmail === 'string'
+        ? raw.assigneeEmail.trim().slice(0, 160)
+        : existing?.assigneeEmail ?? '',
+    summary:
+      typeof raw.summary === 'string' ? raw.summary.trim().slice(0, 1500) : existing?.summary ?? '',
+    observables: Array.isArray(raw.observables)
+      ? raw.observables.slice(0, 25).map((o) => String(o).trim().slice(0, 160)).filter(Boolean)
+      : existing?.observables ?? [],
+    tags: Array.isArray(raw.tags)
+      ? raw.tags.slice(0, 12).map((t) => String(t).trim().slice(0, 40)).filter(Boolean)
+      : existing?.tags ?? [],
+    tasks: Array.isArray(raw.tasks)
+      ? raw.tasks.slice(0, 20).map((t) => ({
+          id: String(t.id ?? `task-${crypto.randomUUID().slice(0, 8)}`).slice(0, 48),
+          title: String(t.title ?? '').slice(0, 120),
+          done: Boolean(t.done),
+          owner: t.owner ? String(t.owner).slice(0, 80) : '',
+        }))
+      : existing?.tasks ?? [],
+    createdByUid: existing?.createdByUid ?? actor.uid,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  serverSocCases = [next, ...serverSocCases.filter((c) => c.id !== next.id)].slice(0, 100);
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: existing ? 'UPDATE_SOC_CASE' : 'CREATE_SOC_CASE',
+    targetType: 'soc_case',
+    targetId: next.id,
+    summary: `${existing ? 'Updated' : 'Created'} TheHive case "${next.title}" (${next.severity}/${next.status})`,
+  });
+  return next;
+}
+
+export function deleteServerSocCase(
+  caseId: string,
+  actor: { uid: string; email: string }
+): boolean {
+  const existing = serverSocCases.find((c) => c.id === caseId);
+  if (!existing) return false;
+  serverSocCases = serverSocCases.filter((c) => c.id !== caseId);
+  recordServerAuditLog({
+    actorUid: actor.uid,
+    actorEmail: actor.email,
+    action: 'DELETE_SOC_CASE',
+    targetType: 'soc_case',
+    targetId: caseId,
+    summary: `Deleted incident case "${existing.title}"`,
+  });
+  return true;
+}
+
 export function getAdminStatusSnapshot(
   admin: { uid: string; email: string; role: string },
   activeCacheEntries: number
@@ -672,5 +1297,22 @@ export function getAdminStatusSnapshot(
       customFields: syncedCustomFields.length,
       admins: getSyncedAdminsCount(),
     },
+  };
+}
+
+export function getAdminWorkspaceSnapshot(
+  admin: { uid: string; email: string; role: string },
+  activeCacheEntries: number
+): AdminWorkspaceSnapshot {
+  return {
+    status: getAdminStatusSnapshot(admin, activeCacheEntries),
+    design: getPublicSiteDesign(),
+    policy: getTeamPolicy(),
+    iocRules: [...syncedIocRules],
+    customProviders: [...syncedCustomProviders],
+    customFields: [...syncedCustomFields],
+    admins: [...syncedAdminUsers],
+    auditLogs: [...serverAuditLogs],
+    cases: [...serverSocCases],
   };
 }

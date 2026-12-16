@@ -5,9 +5,25 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   applyAdminSecretsMutation,
+  deleteServerAdminUser,
+  deleteServerCustomField,
+  deleteServerCustomProvider,
+  deleteServerIocRule,
+  deleteServerSocCase,
   executeSingleCustomProvider,
   getAdminStatusSnapshot,
+  getAdminWorkspaceSnapshot,
+  getPublicSiteDesign,
+  getServerSocCases,
+  recordServerAuditLog,
   syncAdminConfigurationState,
+  updatePublicSiteDesign,
+  updateServerTeamPolicy,
+  upsertServerAdminUser,
+  upsertServerCustomField,
+  upsertServerCustomProvider,
+  upsertServerIocRule,
+  upsertServerSocCase,
 } from './server/adminState.ts';
 import {
   getApiUsageSnapshot,
@@ -125,8 +141,20 @@ function isAllowedOrigin(origin: string, req: Request): boolean {
     const appUrl = process.env.APP_URL?.trim();
     if (appUrl) {
       try {
-        if (new URL(appUrl).origin === parsedOrigin.origin) {
+        const parsedApp = new URL(appUrl);
+        if (parsedApp.origin === parsedOrigin.origin) {
           return true;
+        }
+        if (parsedApp.hostname.startsWith('ais-dev-')) {
+          const previewHost = parsedApp.hostname.replace(/^ais-dev-/, 'ais-pre-');
+          if (`${parsedApp.protocol}//${previewHost}` === parsedOrigin.origin) {
+            return true;
+          }
+        } else if (parsedApp.hostname.startsWith('ais-pre-')) {
+          const devHost = parsedApp.hostname.replace(/^ais-pre-/, 'ais-dev-');
+          if (`${parsedApp.protocol}//${devHost}` === parsedOrigin.origin) {
+            return true;
+          }
         }
       } catch {
         // Ignore invalid APP_URL
@@ -254,15 +282,16 @@ async function startServer() {
   // Comprehensive HTTP security headers + CSP (compatible with AI Studio preview iframe & Firebase Auth popup)
   app.use((req, res, next) => {
     const scriptSrc = IS_PRODUCTION
-      ? "'self' https://apis.google.com"
-      : "'self' 'unsafe-inline' https://apis.google.com";
+      ? "'self' https://apis.google.com https://www.gstatic.com https://ssl.gstatic.com"
+      : "'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com https://ssl.gstatic.com";
     const devWsSrc = IS_PRODUCTION ? '' : ' ws: wss:';
     const csp = [
       "default-src 'self'",
       `script-src ${scriptSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: blob: https://*.googleusercontent.com",
+      "img-src 'self' data: blob: https://*.googleusercontent.com https://www.gstatic.com https://ssl.gstatic.com",
+      "worker-src 'self' blob:",
       `connect-src 'self'${devWsSrc} https://api.ipify.org https://ipinfo.io https://ipwho.is https://dns.google https://api.ipapi.is https://internetdb.shodan.io https://otx.alienvault.com https://stat.ripe.net https://rdap.arin.net https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.firebaseio.com https://accounts.google.com https://cvedb.shodan.io https://api.first.org`,
       "frame-src 'self' https://ai-studio-applet-webapp-38869.firebaseapp.com https://accounts.google.com",
       "object-src 'none'",
@@ -347,6 +376,11 @@ async function startServer() {
   // Health endpoint
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  // Public site branding & layout configuration (non-sensitive only)
+  app.get('/api/site-design', (_req, res) => {
+    res.json(getPublicSiteDesign());
   });
 
   // Detect caller's public IP safely
@@ -608,6 +642,322 @@ async function startServer() {
     return res.json(getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()));
   });
 
+  app.get('/api/admin/workspace', async (req, res) => {
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    return res.json(getAdminWorkspaceSnapshot(adminSession, getActiveCacheEntryCount()));
+  });
+
+  app.post('/api/admin/site-design', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    try {
+      const design = updatePublicSiteDesign((req.body ?? {}) as Record<string, unknown>, adminSession);
+      return res.json({
+        ok: true,
+        design,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch {
+      return res.status(400).json({ error: 'Invalid site design configuration payload.' });
+    }
+  });
+
+  app.post('/api/admin/policy', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    try {
+      const policy = updateServerTeamPolicy((req.body ?? {}) as Record<string, unknown>, adminSession);
+      return res.json({
+        ok: true,
+        policy,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch {
+      return res.status(400).json({ error: 'Invalid SOC policy payload.' });
+    }
+  });
+
+  app.post('/api/admin/ioc-rules', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    try {
+      const body = (req.body ?? {}) as { rule?: Record<string, unknown>; id?: unknown };
+      const rulePayload = body.rule && typeof body.rule === 'object' ? body.rule : (body as Record<string, unknown>);
+      const existingId = typeof body.id === 'string' ? body.id : undefined;
+      const rule = upsertServerIocRule(rulePayload, adminSession, existingId);
+      return res.json({
+        ok: true,
+        rule,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid IOC watchlist rule payload.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/admin/ioc-rules/:id', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    const id = req.params.id ?? '';
+    if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(id)) {
+      return res.status(400).json({ error: 'Invalid IOC rule identifier.' });
+    }
+    deleteServerIocRule(id, adminSession);
+    return res.json({
+      ok: true,
+      status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+    });
+  });
+
+  app.post('/api/admin/custom-providers', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    try {
+      const body = (req.body ?? {}) as {
+        provider?: Record<string, unknown>;
+        id?: unknown;
+        secret?: unknown;
+      };
+      const providerPayload =
+        body.provider && typeof body.provider === 'object'
+          ? body.provider
+          : (body as Record<string, unknown>);
+      const existingId = typeof body.id === 'string' ? body.id : undefined;
+      const secret = typeof body.secret === 'string' ? body.secret : undefined;
+      const provider = await upsertServerCustomProvider(providerPayload, adminSession, existingId, secret);
+      return res.json({
+        ok: true,
+        provider,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save custom provider.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/admin/custom-providers/:id', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    const id = req.params.id ?? '';
+    if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(id)) {
+      return res.status(400).json({ error: 'Invalid custom provider identifier.' });
+    }
+    deleteServerCustomProvider(id, adminSession);
+    return res.json({
+      ok: true,
+      status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+    });
+  });
+
+  app.post('/api/admin/custom-fields', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    try {
+      const body = (req.body ?? {}) as {
+        field?: Record<string, unknown>;
+        id?: unknown;
+        secret?: unknown;
+      };
+      const fieldPayload =
+        body.field && typeof body.field === 'object' ? body.field : (body as Record<string, unknown>);
+      const existingId = typeof body.id === 'string' ? body.id : undefined;
+      const secret = typeof body.secret === 'string' ? body.secret : undefined;
+      const field = upsertServerCustomField(fieldPayload, adminSession, existingId, secret);
+      return res.json({
+        ok: true,
+        field,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save custom field.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/admin/custom-fields/:id', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    const id = req.params.id ?? '';
+    if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(id)) {
+      return res.status(400).json({ error: 'Invalid custom field identifier.' });
+    }
+    deleteServerCustomField(id, adminSession);
+    return res.json({
+      ok: true,
+      status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+    });
+  });
+
+  app.post('/api/admin/admins', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    try {
+      const admin = upsertServerAdminUser((req.body ?? {}) as Record<string, unknown>, adminSession);
+      return res.json({
+        ok: true,
+        admin,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save admin user.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/admin/admins/:uid', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    const uid = req.params.uid ?? '';
+    if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(uid)) {
+      return res.status(400).json({ error: 'Invalid admin UID.' });
+    }
+    try {
+      deleteServerAdminUser(uid, adminSession);
+      return res.json({
+        ok: true,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to revoke admin user.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.get('/api/admin/cases', async (req, res) => {
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    return res.json({ cases: getServerSocCases() });
+  });
+
+  app.post('/api/admin/cases', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    try {
+      const body = (req.body ?? {}) as { socCase?: Record<string, unknown>; id?: unknown };
+      const casePayload =
+        body.socCase && typeof body.socCase === 'object' ? body.socCase : (body as Record<string, unknown>);
+      const existingId = typeof body.id === 'string' ? body.id : undefined;
+      const socCase = upsertServerSocCase(casePayload, adminSession, existingId);
+      return res.json({
+        ok: true,
+        socCase,
+        status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save incident case.';
+      return res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/admin/cases/:id', async (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
+    }
+    const adminSession = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!adminSession) {
+      return res.status(req.headers.authorization ? 403 : 401).json({
+        error: 'Verified SOC Administrator authentication required.',
+      });
+    }
+    const id = req.params.id ?? '';
+    if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(id)) {
+      return res.status(400).json({ error: 'Invalid case identifier.' });
+    }
+    deleteServerSocCase(id, adminSession);
+    return res.json({
+      ok: true,
+      status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
+    });
+  });
+
   app.post('/api/admin/secrets', async (req, res) => {
     if (!isSameOriginMutation(req)) {
       return res.status(403).json({ error: 'Cross-site admin requests are not allowed.' });
@@ -625,6 +975,19 @@ async function startServer() {
         customFieldSecrets?: Record<string, string | null>;
       };
       const result = applyAdminSecretsMutation(body);
+      if (body.builtInKeys && typeof body.builtInKeys === 'object') {
+        for (const [envVar, val] of Object.entries(body.builtInKeys)) {
+          const cleared = val === null || val === '';
+          recordServerAuditLog({
+            actorUid: adminSession.uid,
+            actorEmail: adminSession.email,
+            action: cleared ? 'CLEAR_API_KEY' : 'SET_API_KEY',
+            targetType: 'secret',
+            targetId: envVar,
+            summary: `${cleared ? 'Cleared runtime override' : 'Updated runtime secret'} for ${envVar}`,
+          });
+        }
+      }
       return res.json({
         ...result,
         status: getAdminStatusSnapshot(adminSession, getActiveCacheEntryCount()),
@@ -707,6 +1070,14 @@ async function startServer() {
       });
     }
     const cleared = clearLookupCache();
+    recordServerAuditLog({
+      actorUid: adminSession.uid,
+      actorEmail: adminSession.email,
+      action: 'FLUSH_CACHE',
+      targetType: 'cache',
+      targetId: 'lookup_cache',
+      summary: `Flushed ${cleared} cached IP lookup entries`,
+    });
     return res.json({ ok: true, cleared });
   });
 

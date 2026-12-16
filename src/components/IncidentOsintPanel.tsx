@@ -19,11 +19,11 @@ import {
 } from 'lucide-react';
 import { signInWithGooglePopup } from '../firebase';
 import {
-  appendAuditLog,
-  deleteSocCase,
-  listSocCases,
-  saveSocCase,
-} from '../services/adminFirestore';
+  deleteSocCaseViaServer,
+  fetchSocCasesViaServer,
+  saveSocCaseViaServer,
+} from '../services/adminApi';
+import { deleteSocCase, saveSocCase } from '../services/adminFirestore';
 import type {
   IocEnrichmentReport,
   PapLevel,
@@ -33,7 +33,13 @@ import type {
   TlpLevel,
 } from '../types/admin';
 import type { IpIntelligenceReport } from '../types/threatIntel';
-import { downloadFile, formatDateTimeUtc, isSafeExternalUrl } from '../utils/formatters';
+import {
+  downloadFile,
+  formatDateTimeUtc,
+  formatWorkspaceError,
+  isFirestorePermissionError,
+  isSafeExternalUrl,
+} from '../utils/formatters';
 
 interface IncidentOsintPanelProps {
   activeReport: IpIntelligenceReport | null;
@@ -164,6 +170,13 @@ export function IncidentOsintPanel({
   const [savingCase, setSavingCase] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
 
+  const reportCaseError = useCallback((err: unknown, fallback: string) => {
+    if (isFirestorePermissionError(err)) return;
+    const formatted = formatWorkspaceError(err, fallback);
+    if (formatted.isFirestorePermissionError) return;
+    setCaseError(formatted.message);
+  }, []);
+
   // Draft / Editor state
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -183,17 +196,17 @@ export function IncidentOsintPanel({
     setCasesLoading(true);
     setCaseError(null);
     try {
-      const list = await listSocCases();
+      const list = await fetchSocCasesViaServer();
       setCases(list);
       if (list.length > 0 && !selectedCaseId) {
         setSelectedCaseId(list[0].id);
       }
     } catch (err) {
-      setCaseError(err instanceof Error ? err.message : 'Failed to load SOC cases.');
+      reportCaseError(err, 'Failed to load SOC cases.');
     } finally {
       setCasesLoading(false);
     }
-  }, [isAdmin, selectedCaseId]);
+  }, [isAdmin, selectedCaseId, reportCaseError]);
 
   useEffect(() => {
     if (isAdmin && subTab === 'thehive') {
@@ -304,53 +317,43 @@ export function IncidentOsintPanel({
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      const savedId = await saveSocCase(
-        {
-          title: title.trim(),
-          severity,
-          tlp,
-          pap,
-          status,
-          assigneeEmail: assigneeEmail.trim(),
-          summary: summary.trim(),
-          observables,
-          tags,
-          tasks,
-        },
-        editingId ?? undefined
-      );
-      await appendAuditLog({
-        action: editingId ? 'UPDATE_SOC_CASE' : 'CREATE_SOC_CASE',
-        targetType: 'soc_case',
-        targetId: savedId,
-        summary: `${editingId ? 'Updated' : 'Created'} TheHive case "${title.trim()}" (${severity}/${status})`,
-      });
+      const casePayload = {
+        title: title.trim(),
+        severity,
+        tlp,
+        pap,
+        status,
+        assigneeEmail: assigneeEmail.trim(),
+        summary: summary.trim(),
+        observables,
+        tags,
+        tasks,
+      };
+      const res = await saveSocCaseViaServer(casePayload, editingId ?? undefined);
       await loadCases();
-      setSelectedCaseId(savedId);
-      setEditingId(savedId);
+      setSelectedCaseId(res.socCase.id);
+      setEditingId(res.socCase.id);
+
+      // Best-effort silent mirror when Firestore rules are active
+      void saveSocCase(casePayload, editingId ?? undefined).catch(() => {});
     } catch (err) {
-      setCaseError(err instanceof Error ? err.message : 'Unable to save incident case.');
+      reportCaseError(err, 'Unable to save incident case.');
     } finally {
       setSavingCase(false);
     }
   };
 
-  const handleDeleteCase = async (caseId: string, caseTitle: string) => {
+  const handleDeleteCase = async (caseId: string, _caseTitle: string) => {
     if (!isAdmin) return;
     setCaseError(null);
     try {
-      await deleteSocCase(caseId);
-      await appendAuditLog({
-        action: 'DELETE_SOC_CASE',
-        targetType: 'soc_case',
-        targetId: caseId,
-        summary: `Deleted incident case "${caseTitle}"`,
-      });
+      await deleteSocCaseViaServer(caseId);
       if (editingId === caseId) resetCaseForm();
       if (selectedCaseId === caseId) setSelectedCaseId(null);
       await loadCases();
+      void deleteSocCase(caseId).catch(() => {});
     } catch (err) {
-      setCaseError(err instanceof Error ? err.message : 'Unable to delete case.');
+      reportCaseError(err, 'Unable to delete case.');
     }
   };
 
@@ -360,7 +363,7 @@ export function IncidentOsintPanel({
     try {
       await signInWithGooglePopup();
     } catch (err) {
-      setCaseError(err instanceof Error ? err.message : 'Google Sign-In cancelled or blocked.');
+      reportCaseError(err, 'Google Sign-In cancelled or blocked.');
     } finally {
       setAuthBusy(false);
     }
@@ -1116,9 +1119,14 @@ export function IncidentOsintPanel({
                 </div>
 
                 {caseError && (
-                  <div className="px-4 py-2 bg-red-50 dark:bg-red-950/30 border-b border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{caseError}</span>
+                  <div
+                    role="alert"
+                    className="px-4 py-2.5 bg-red-50 dark:bg-red-950/30 border-b border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span className="break-words">{caseError}</span>
+                    </div>
                   </div>
                 )}
 

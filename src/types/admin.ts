@@ -201,6 +201,18 @@ export interface AdminStatusResponse {
   };
 }
 
+export interface AdminWorkspaceSnapshot {
+  status: AdminStatusResponse;
+  design: SiteDesignConfig;
+  policy: TeamPolicyRecord;
+  iocRules: IocRuleRecord[];
+  customProviders: CustomProviderRecord[];
+  customFields: CustomConfigFieldRecord[];
+  admins: AdminUserRecord[];
+  auditLogs: AuditLogRecord[];
+  cases: SocCaseRecord[];
+}
+
 export interface IocMatchHit {
   ruleId: string;
   indicator: string;

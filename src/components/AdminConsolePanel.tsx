@@ -28,9 +28,18 @@ import {
 } from 'lucide-react';
 import { signInWithGooglePopup, signOutFirebase } from '../firebase';
 import {
-  fetchAdminStatus,
+  deleteAdminUserViaServer,
+  deleteCustomFieldViaServer,
+  deleteCustomProviderViaServer,
+  deleteIocRuleViaServer,
+  fetchAdminWorkspace,
   flushServerLookupCache,
-  syncAdminStateToServer,
+  saveAdminUserViaServer,
+  saveCustomFieldViaServer,
+  saveCustomProviderViaServer,
+  saveIocRuleViaServer,
+  saveSiteDesignViaServer,
+  saveTeamPolicyViaServer,
   testCustomProviderEndpoint,
   updateAdminSecrets,
 } from '../services/adminApi';
@@ -43,11 +52,6 @@ import {
   deleteCustomField,
   deleteCustomProvider,
   deleteIocRule,
-  listAdmins,
-  listAuditLogs,
-  listCustomFields,
-  listCustomProviders,
-  listIocRules,
   saveAdminRecord,
   saveCustomField,
   saveCustomProvider,
@@ -75,7 +79,11 @@ import type {
   TeamPolicyRecord,
   TlpLevel,
 } from '../types/admin';
-import { formatDateTimeUtc } from '../utils/formatters';
+import {
+  formatDateTimeUtc,
+  formatWorkspaceError,
+  isFirestorePermissionError,
+} from '../utils/formatters';
 
 interface AdminConsolePanelProps {
   currentUser: User | null;
@@ -104,6 +112,17 @@ export function AdminConsolePanel({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedUid, setCopiedUid] = useState(false);
+
+  const reportError = useCallback((err: unknown, fallback: string) => {
+    if (isFirestorePermissionError(err)) {
+      return;
+    }
+    const formatted = formatWorkspaceError(err, fallback);
+    if (formatted.isFirestorePermissionError) {
+      return;
+    }
+    setErrorMsg(formatted.message);
+  }, []);
 
   // Server & Firestore state
   const [serverStatus, setServerStatus] = useState<AdminStatusResponse | null>(null);
@@ -182,36 +201,21 @@ export function AdminConsolePanel({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [rules, providers, fields, adminList, logs, st] = await Promise.all([
-        listIocRules(),
-        listCustomProviders(),
-        listCustomFields(),
-        listAdmins(),
-        listAuditLogs(),
-        fetchAdminStatus(),
-      ]);
-      setIocRules(rules);
-      setCustomProviders(providers);
-      setCustomFields(fields);
-      setAdmins(adminList);
-      setAuditLogs(logs);
-      setServerStatus(st);
-
-      // Push current Firestore collections into server runtime memory for enforcement
-      const synced = await syncAdminStateToServer({
-        policy: teamPolicy,
-        iocRules: rules,
-        customProviders: providers,
-        customFields: fields,
-        admins: adminList,
-      });
-      setServerStatus(synced.status);
+      const ws = await fetchAdminWorkspace();
+      setServerStatus(ws.status);
+      setIocRules(ws.iocRules);
+      setCustomProviders(ws.customProviders);
+      setCustomFields(ws.customFields);
+      setAdmins(ws.admins);
+      setAuditLogs(ws.auditLogs);
+      setDesignDraft(ws.design);
+      setPolicyDraft(ws.policy);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load admin console state.');
+      reportError(err, 'Failed to load admin console state from server.');
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, teamPolicy]);
+  }, [isAdmin, reportError]);
 
   useEffect(() => {
     if (isAdmin) {
@@ -225,7 +229,7 @@ export function AdminConsolePanel({
     try {
       await signInWithGooglePopup();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Sign-in cancelled or failed.');
+      reportError(err, 'Sign-in cancelled or failed.');
     } finally {
       setAuthBusy(false);
     }
@@ -264,19 +268,23 @@ export function AdminConsolePanel({
     setStatusMsg(null);
     setErrorMsg(null);
     try {
-      await saveSiteDesignConfig(designDraft);
-      onSiteDesignUpdated(designDraft);
-      await appendAuditLog({
+      const res = await saveSiteDesignViaServer(designDraft);
+      onSiteDesignUpdated(res.design);
+      setServerStatus(res.status);
+      const ws = await fetchAdminWorkspace();
+      setAuditLogs(ws.auditLogs);
+      setStatusMsg('Design & navigation configuration saved.');
+
+      // Best-effort silent mirror when Firestore rules are active
+      void saveSiteDesignConfig(designDraft).catch(() => {});
+      void appendAuditLog({
         action: 'UPDATE_SITE_DESIGN',
         targetType: 'site_settings',
         targetId: 'design',
         summary: `Updated site branding (${designDraft.brandName}), accent (${designDraft.accentPreset}), TLP (${designDraft.tlpLevel}) & nav order`,
-      });
-      setStatusMsg('Design & navigation configuration saved to Firestore.');
-      const logs = await listAuditLogs();
-      setAuditLogs(logs);
+      }).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save design settings.');
+      reportError(err, 'Failed to save design settings.');
     } finally {
       setSavingDesign(false);
     }
@@ -299,20 +307,21 @@ export function AdminConsolePanel({
       });
       setServerStatus(res.status);
       setKeyDrafts((prev) => ({ ...prev, [envVar]: '' }));
-      await appendAuditLog({
-        action: clear ? 'CLEAR_API_KEY' : 'SET_API_KEY',
-        targetType: 'secret',
-        targetId: envVar,
-        summary: `${clear ? 'Cleared runtime override' : 'Updated runtime secret'} for ${envVar}`,
-      });
+      const ws = await fetchAdminWorkspace();
+      setAuditLogs(ws.auditLogs);
       setStatusMsg(
         clear
           ? `Cleared runtime key override for ${envVar}.`
           : `Updated runtime API key for ${envVar} (write-only server vault).`
       );
-      setAuditLogs(await listAuditLogs());
+      void appendAuditLog({
+        action: clear ? 'CLEAR_API_KEY' : 'SET_API_KEY',
+        targetType: 'secret',
+        targetId: envVar,
+        summary: `${clear ? 'Cleared runtime override' : 'Updated runtime secret'} for ${envVar}`,
+      }).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to update API key.');
+      reportError(err, 'Failed to update API key.');
     } finally {
       setSavingKeyVar(null);
     }
@@ -341,44 +350,34 @@ export function AdminConsolePanel({
     setStatusMsg(null);
     setErrorMsg(null);
     try {
-      const id = await saveCustomProvider(
-        {
-          name: cpName,
-          category: cpCategory,
-          urlTemplate: cpUrl,
-          method: cpMethod,
-          authHeaderName: cpAuthHeader,
-          authScheme: cpAuthScheme,
-          verdictPath: cpVerdictPath,
-          scorePath: cpScorePath,
-          summaryPath: cpSummaryPath,
-          timeoutMs: cpTimeoutMs,
-          enabled: cpEnabled,
-        },
-        cpEditingId ?? undefined
+      const providerPayload = {
+        name: cpName,
+        category: cpCategory,
+        urlTemplate: cpUrl,
+        method: cpMethod,
+        authHeaderName: cpAuthHeader,
+        authScheme: cpAuthScheme,
+        verdictPath: cpVerdictPath,
+        scorePath: cpScorePath,
+        summaryPath: cpSummaryPath,
+        timeoutMs: cpTimeoutMs,
+        enabled: cpEnabled,
+      };
+      await saveCustomProviderViaServer(
+        providerPayload,
+        cpEditingId ?? undefined,
+        cpSecret.trim() || undefined
       );
-
-      if (cpSecret.trim()) {
-        await updateAdminSecrets({
-          customProviderSecrets: { [id]: cpSecret.trim() },
-        });
-      }
-
-      const nextProviders = await listCustomProviders();
-      setCustomProviders(nextProviders);
-      const synced = await syncAdminStateToServer({ customProviders: nextProviders });
-      setServerStatus(synced.status);
-      await appendAuditLog({
-        action: cpEditingId ? 'UPDATE_CUSTOM_PROVIDER' : 'CREATE_CUSTOM_PROVIDER',
-        targetType: 'custom_provider',
-        targetId: id,
-        summary: `${cpEditingId ? 'Updated' : 'Created'} custom API provider "${cpName}"`,
-      });
+      const ws = await fetchAdminWorkspace();
+      setCustomProviders(ws.customProviders);
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
       setStatusMsg(`Saved custom API provider "${cpName}".`);
       resetCpForm();
-      setAuditLogs(await listAuditLogs());
+
+      void saveCustomProvider(providerPayload, cpEditingId ?? undefined).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save custom API provider.');
+      reportError(err, 'Failed to save custom API provider.');
     }
   };
 
@@ -407,7 +406,7 @@ export function AdminConsolePanel({
       });
       setCpTestResult(res);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Endpoint test failed.');
+      reportError(err, 'Endpoint test failed.');
     } finally {
       setCpTesting(false);
     }
@@ -416,22 +415,15 @@ export function AdminConsolePanel({
   const handleDeleteCustomProvider = async (id: string, name: string) => {
     setErrorMsg(null);
     try {
-      await deleteCustomProvider(id);
-      await updateAdminSecrets({ customProviderSecrets: { [id]: null } });
-      const nextProviders = await listCustomProviders();
-      setCustomProviders(nextProviders);
-      const synced = await syncAdminStateToServer({ customProviders: nextProviders });
-      setServerStatus(synced.status);
-      await appendAuditLog({
-        action: 'DELETE_CUSTOM_PROVIDER',
-        targetType: 'custom_provider',
-        targetId: id,
-        summary: `Deleted custom API provider "${name}"`,
-      });
+      await deleteCustomProviderViaServer(id);
+      const ws = await fetchAdminWorkspace();
+      setCustomProviders(ws.customProviders);
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
       setStatusMsg(`Deleted custom API provider "${name}".`);
-      setAuditLogs(await listAuditLogs());
+      void deleteCustomProvider(id).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete custom provider.');
+      reportError(err, 'Failed to delete custom provider.');
     }
   };
 
@@ -453,64 +445,46 @@ export function AdminConsolePanel({
     setStatusMsg(null);
     setErrorMsg(null);
     try {
-      const id = await saveCustomField(
-        {
-          key: cfKey,
-          label: cfLabel,
-          section: cfSection,
-          fieldType: cfType,
-          value: cfType === 'secret' ? '' : cfValue,
-          description: cfDesc,
-          includeInReports: cfType === 'secret' ? false : cfIncludeReports,
-          enabled: cfEnabled,
-        },
-        cfEditingId ?? undefined
+      const fieldPayload = {
+        key: cfKey,
+        label: cfLabel,
+        section: cfSection,
+        fieldType: cfType,
+        value: cfType === 'secret' ? '' : cfValue,
+        description: cfDesc,
+        includeInReports: cfType === 'secret' ? false : cfIncludeReports,
+        enabled: cfEnabled,
+      };
+      await saveCustomFieldViaServer(
+        fieldPayload,
+        cfEditingId ?? undefined,
+        cfType === 'secret' ? cfValue.trim() : undefined
       );
-
-      if (cfType === 'secret' && cfValue.trim()) {
-        await updateAdminSecrets({
-          customFieldSecrets: { [cfKey.trim()]: cfValue.trim() },
-        });
-      }
-
-      const nextFields = await listCustomFields();
-      setCustomFields(nextFields);
-      const synced = await syncAdminStateToServer({ customFields: nextFields });
-      setServerStatus(synced.status);
-      await appendAuditLog({
-        action: cfEditingId ? 'UPDATE_CUSTOM_FIELD' : 'CREATE_CUSTOM_FIELD',
-        targetType: 'custom_field',
-        targetId: id,
-        summary: `${cfEditingId ? 'Updated' : 'Created'} custom field "${cfKey}" (${cfSection}/${cfType})`,
-      });
+      const ws = await fetchAdminWorkspace();
+      setCustomFields(ws.customFields);
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
       setStatusMsg(`Saved custom configuration field "${cfKey}".`);
       resetCfForm();
-      setAuditLogs(await listAuditLogs());
+
+      void saveCustomField(fieldPayload, cfEditingId ?? undefined).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save custom field.');
+      reportError(err, 'Failed to save custom field.');
     }
   };
 
   const handleDeleteCustomField = async (field: CustomConfigFieldRecord) => {
     setErrorMsg(null);
     try {
-      await deleteCustomField(field.id);
-      if (field.fieldType === 'secret') {
-        await updateAdminSecrets({ customFieldSecrets: { [field.key]: null } });
-      }
-      const nextFields = await listCustomFields();
-      setCustomFields(nextFields);
-      const synced = await syncAdminStateToServer({ customFields: nextFields });
-      setServerStatus(synced.status);
-      await appendAuditLog({
-        action: 'DELETE_CUSTOM_FIELD',
-        targetType: 'custom_field',
-        targetId: field.id,
-        summary: `Deleted custom field "${field.key}"`,
-      });
-      setAuditLogs(await listAuditLogs());
+      await deleteCustomFieldViaServer(field.id);
+      const ws = await fetchAdminWorkspace();
+      setCustomFields(ws.customFields);
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
+      setStatusMsg(`Deleted custom configuration field "${field.key}".`);
+      void deleteCustomField(field.id).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete field.');
+      reportError(err, 'Failed to delete field.');
     }
   };
 
@@ -521,7 +495,7 @@ export function AdminConsolePanel({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const id = await createIocRule({
+      const rulePayload = {
         indicator: iocIndicator.trim(),
         indicatorType: iocType,
         action: iocAction,
@@ -530,55 +504,48 @@ export function AdminConsolePanel({
         reason: iocReason.trim(),
         ticketRef: iocTicket.trim(),
         enabled: true,
-      });
-      const nextRules = await listIocRules();
-      setIocRules(nextRules);
-      const synced = await syncAdminStateToServer({ iocRules: nextRules });
-      setServerStatus(synced.status);
-      await appendAuditLog({
-        action: 'CREATE_IOC_RULE',
-        targetType: 'ioc_rule',
-        targetId: id,
-        summary: `Added IOC rule ${iocType}:${iocIndicator.trim()} (${iocAction}/${iocSeverity})`,
-      });
+      };
+      await saveIocRuleViaServer(rulePayload);
+      const ws = await fetchAdminWorkspace();
+      setIocRules(ws.iocRules);
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
       setIocIndicator('');
       setIocReason('');
       setIocTicket('');
       setStatusMsg('Added IOC rule and synced with enrichment engine.');
-      setAuditLogs(await listAuditLogs());
+
+      void createIocRule(rulePayload).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to create IOC rule.');
+      reportError(err, 'Failed to create IOC rule.');
     }
   };
 
   const handleToggleIocRule = async (rule: IocRuleRecord) => {
+    setErrorMsg(null);
     try {
-      await updateIocRule(rule.id, { enabled: !rule.enabled });
-      const nextRules = await listIocRules();
-      setIocRules(nextRules);
-      const synced = await syncAdminStateToServer({ iocRules: nextRules });
-      setServerStatus(synced.status);
+      await saveIocRuleViaServer({ ...rule, enabled: !rule.enabled }, rule.id);
+      const ws = await fetchAdminWorkspace();
+      setIocRules(ws.iocRules);
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
+      void updateIocRule(rule.id, { enabled: !rule.enabled }).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to toggle rule.');
+      reportError(err, 'Failed to toggle rule.');
     }
   };
 
   const handleDeleteIocRule = async (rule: IocRuleRecord) => {
+    setErrorMsg(null);
     try {
-      await deleteIocRule(rule.id);
-      const nextRules = await listIocRules();
-      setIocRules(nextRules);
-      const synced = await syncAdminStateToServer({ iocRules: nextRules });
-      setServerStatus(synced.status);
-      await appendAuditLog({
-        action: 'DELETE_IOC_RULE',
-        targetType: 'ioc_rule',
-        targetId: rule.id,
-        summary: `Removed IOC rule ${rule.indicatorType}:${rule.indicator}`,
-      });
-      setAuditLogs(await listAuditLogs());
+      await deleteIocRuleViaServer(rule.id);
+      const ws = await fetchAdminWorkspace();
+      setIocRules(ws.iocRules);
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
+      void deleteIocRule(rule.id).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete IOC rule.');
+      reportError(err, 'Failed to delete IOC rule.');
     }
   };
 
@@ -587,20 +554,15 @@ export function AdminConsolePanel({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      await saveTeamPolicy(policyDraft);
-      onTeamPolicyUpdated(policyDraft);
-      const synced = await syncAdminStateToServer({ policy: policyDraft });
-      setServerStatus(synced.status);
-      await appendAuditLog({
-        action: 'UPDATE_TEAM_POLICY',
-        targetType: 'team_policy',
-        targetId: 'default',
-        summary: `Updated SOC policy (cacheTtl=${policyDraft.cacheTtlMinutes}m, redact=${policyDraft.redactExportsByDefault})`,
-      });
+      const res = await saveTeamPolicyViaServer(policyDraft);
+      onTeamPolicyUpdated(res.policy);
+      setServerStatus(res.status);
+      const ws = await fetchAdminWorkspace();
+      setAuditLogs(ws.auditLogs);
       setStatusMsg('SOC team policy saved and applied.');
-      setAuditLogs(await listAuditLogs());
+      void saveTeamPolicy(policyDraft).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to update SOC policy.');
+      reportError(err, 'Failed to update SOC policy.');
     }
   };
 
@@ -609,10 +571,12 @@ export function AdminConsolePanel({
     setErrorMsg(null);
     try {
       const res = await flushServerLookupCache();
+      const ws = await fetchAdminWorkspace();
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
       setStatusMsg(`Flushed ${res.cleared} cached lookup entries from server memory.`);
-      setServerStatus(await fetchAdminStatus());
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to flush cache.');
+      reportError(err, 'Failed to flush cache.');
     } finally {
       setFlushingCache(false);
     }
@@ -625,52 +589,39 @@ export function AdminConsolePanel({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      await saveAdminRecord(
-        {
-          uid: adminUidInput.trim(),
-          email: adminEmailInput.trim().toLowerCase(),
-          displayName: adminNameInput.trim() || adminEmailInput.trim(),
-          role: adminRoleInput,
-          active: true,
-        },
-        true
-      );
-      const nextAdmins = await listAdmins();
-      setAdmins(nextAdmins);
-      const synced = await syncAdminStateToServer({ admins: nextAdmins });
-      setServerStatus(synced.status);
-      await appendAuditLog({
-        action: 'ADD_ADMIN_USER',
-        targetType: 'admin',
-        targetId: adminUidInput.trim(),
-        summary: `Authorized ${adminEmailInput.trim()} as ${adminRoleInput}`,
-      });
+      const adminPayload = {
+        uid: adminUidInput.trim(),
+        email: adminEmailInput.trim().toLowerCase(),
+        displayName: adminNameInput.trim() || adminEmailInput.trim(),
+        role: adminRoleInput,
+        active: true,
+      };
+      await saveAdminUserViaServer(adminPayload);
+      const ws = await fetchAdminWorkspace();
+      setAdmins(ws.admins);
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
       setAdminUidInput('');
       setAdminEmailInput('');
       setAdminNameInput('');
       setStatusMsg('Added authorized team member.');
-      setAuditLogs(await listAuditLogs());
+      void saveAdminRecord(adminPayload, true).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to add admin user.');
+      reportError(err, 'Failed to add admin user.');
     }
   };
 
   const handleDeleteAdmin = async (a: AdminUserRecord) => {
+    setErrorMsg(null);
     try {
-      await deleteAdminRecord(a.uid);
-      const nextAdmins = await listAdmins();
-      setAdmins(nextAdmins);
-      const synced = await syncAdminStateToServer({ admins: nextAdmins });
-      setServerStatus(synced.status);
-      await appendAuditLog({
-        action: 'REMOVE_ADMIN_USER',
-        targetType: 'admin',
-        targetId: a.uid,
-        summary: `Revoked admin access for ${a.email}`,
-      });
-      setAuditLogs(await listAuditLogs());
+      await deleteAdminUserViaServer(a.uid);
+      const ws = await fetchAdminWorkspace();
+      setAdmins(ws.admins);
+      setServerStatus(ws.status);
+      setAuditLogs(ws.auditLogs);
+      void deleteAdminRecord(a.uid).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to remove admin.');
+      reportError(err, 'Failed to remove admin.');
     }
   };
 
@@ -838,18 +789,20 @@ export function AdminConsolePanel({
       {(statusMsg || errorMsg) && (
         <div
           role={errorMsg ? 'alert' : 'status'}
-          className={`rounded-xl border px-4 py-2.5 text-xs flex items-center gap-2 ${
+          className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
             errorMsg
               ? 'border-red-200 dark:border-red-900/60 bg-red-50/90 dark:bg-red-950/30 text-red-800 dark:text-red-300'
               : 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/80 dark:bg-emerald-500/[0.08] text-emerald-800 dark:text-emerald-300'
           }`}
         >
-          {errorMsg ? (
-            <AlertCircle className="w-4 h-4 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-          )}
-          <span className="break-words">{errorMsg ?? statusMsg}</span>
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            {errorMsg ? (
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            )}
+            <span className="break-words">{errorMsg ?? statusMsg}</span>
+          </div>
         </div>
       )}
 
@@ -867,7 +820,7 @@ export function AdminConsolePanel({
                 Branding, Theme, TLP Banner &amp; Navigation Layout
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                Changes apply immediately across the workspace and persist in Firestore.
+                Changes apply immediately across the active workspace runtime.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1174,80 +1127,100 @@ export function AdminConsolePanel({
             </div>
 
             <div className="divide-y divide-slate-200 dark:divide-zinc-800/80">
-              {(serverStatus?.builtInKeys ?? []).map((item) => (
-                <div
-                  key={item.envVar}
-                  className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
-                        {item.providerName}
-                      </span>
-                      <code className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
-                        {item.envVar}
-                      </code>
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
-                          item.configured
-                            ? 'border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-500/[0.08]'
-                            : 'border-slate-200 dark:border-zinc-800 text-slate-500 dark:text-zinc-400'
-                        }`}
-                      >
-                        {item.configured
-                          ? `${item.source} (${item.maskedPreview ?? 'active'})`
-                          : 'unconfigured'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1 sm:w-64">
-                      <input
-                        type={showKeyDrafts[item.envVar] ? 'text' : 'password'}
-                        value={keyDrafts[item.envVar] ?? ''}
-                        onChange={(e) =>
-                          setKeyDrafts((prev) => ({ ...prev, [item.envVar]: e.target.value }))
-                        }
-                        placeholder="Paste new API key..."
-                        autoComplete="new-password"
-                        className="w-full h-8 pl-2.5 pr-8 text-xs font-mono rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setShowKeyDrafts((p) => ({ ...p, [item.envVar]: !p[item.envVar] }))
-                        }
-                        aria-label="Toggle secret visibility"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                      >
-                        {showKeyDrafts[item.envVar] ? (
-                          <EyeOff className="w-3.5 h-3.5" />
-                        ) : (
-                          <Eye className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
+              {!serverStatus ? (
+                <div className="p-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-zinc-400">
+                  <span>
+                    {loading
+                      ? 'Loading built-in provider key slots from server runtime...'
+                      : 'Unable to fetch server runtime key status yet.'}
+                  </span>
+                  {!loading && (
                     <button
                       type="button"
-                      onClick={() => void handleSaveBuiltInKey(item.envVar, false)}
-                      disabled={savingKeyVar === item.envVar}
-                      className="h-8 px-3 rounded-lg bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 text-white text-xs font-medium cursor-pointer disabled:opacity-60"
+                      onClick={() => void loadAllAdminData()}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-900 cursor-pointer"
                     >
-                      {savingKeyVar === item.envVar ? 'Saving...' : 'Set Key'}
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Retry Server Status</span>
                     </button>
-                    {item.source === 'runtime_override' && (
+                  )}
+                </div>
+              ) : (
+                serverStatus.builtInKeys.map((item) => (
+                  <div
+                    key={item.envVar}
+                    className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                          {item.providerName}
+                        </span>
+                        <code className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
+                          {item.envVar}
+                        </code>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                            item.configured
+                              ? 'border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-500/[0.08]'
+                              : 'border-slate-200 dark:border-zinc-800 text-slate-500 dark:text-zinc-400'
+                          }`}
+                        >
+                          {item.configured
+                            ? `${item.source} (${item.maskedPreview ?? 'active'})`
+                            : 'unconfigured'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1 sm:w-64">
+                        <input
+                          type={showKeyDrafts[item.envVar] ? 'text' : 'password'}
+                          value={keyDrafts[item.envVar] ?? ''}
+                          onChange={(e) =>
+                            setKeyDrafts((prev) => ({ ...prev, [item.envVar]: e.target.value }))
+                          }
+                          placeholder="Paste new API key..."
+                          autoComplete="new-password"
+                          className="w-full h-8 pl-2.5 pr-8 text-xs font-mono rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#050507]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowKeyDrafts((p) => ({ ...p, [item.envVar]: !p[item.envVar] }))
+                          }
+                          aria-label="Toggle secret visibility"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          {showKeyDrafts[item.envVar] ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => void handleSaveBuiltInKey(item.envVar, true)}
-                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-900 cursor-pointer"
+                        onClick={() => void handleSaveBuiltInKey(item.envVar, false)}
+                        disabled={savingKeyVar === item.envVar}
+                        className="h-8 px-3 rounded-lg bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 text-white text-xs font-medium cursor-pointer disabled:opacity-60"
                       >
-                        Clear
+                        {savingKeyVar === item.envVar ? 'Saving...' : 'Set Key'}
                       </button>
-                    )}
+                      {item.source === 'runtime_override' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveBuiltInKey(item.envVar, true)}
+                          className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-900 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
 
