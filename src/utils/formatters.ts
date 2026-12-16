@@ -420,6 +420,32 @@ export function formatWorkspaceError(
     };
   }
 
+  if (lower.includes('auth/unauthorized-domain')) {
+    const host =
+      typeof window !== 'undefined' && window.location?.hostname
+        ? window.location.hostname
+        : 'this domain';
+    return {
+      isFirestorePermissionError: false,
+      message: `Google Sign-In is blocked because "${host}" is not listed under Authorized domains in the configured Firebase project. Add it in Firebase Console → Authentication → Settings → Authorized domains, or sign in with your admin username and password above.`,
+    };
+  }
+
+  if (lower.includes('auth/popup-blocked')) {
+    return {
+      isFirestorePermissionError: false,
+      message:
+        'Google Sign-In popup was blocked by the browser. Allow popups for this site or sign in with your admin username and password above.',
+    };
+  }
+
+  if (lower.includes('auth/popup-closed-by-user')) {
+    return {
+      isFirestorePermissionError: false,
+      message: 'Google Sign-In popup was closed before completing sign-in.',
+    };
+  }
+
   return {
     isFirestorePermissionError: false,
     message: effectiveMessage,
